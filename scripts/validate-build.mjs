@@ -14,7 +14,7 @@ for(const file of files){
  if(/\.(glb|gltf|fbx|blend|wav|png|map)$/i.test(file)||/model-optimization|audio-reference|mockup-reference|\.private/i.test(file))throw Error('Unapproved output: '+file);
  if(/\.(js|html|css)$/.test(file)){
   const source=await readFile(file,'utf8');
-  if(/__rimmile|__local_vehicle|__local_engine|model-optimization|audio-reference|mockup-reference|sessionStorage|indexedDB|navigator\.serviceWorker|[A-Z]:[\\/]Users[\\/]/i.test(source))throw Error('Private/debug code in '+file);
+  if(/__midmile|__local_vehicle|__local_engine|model-optimization|audio-reference|mockup-reference|sessionStorage|indexedDB|navigator\.serviceWorker|[A-Z]:[\\/]Users[\\/]/i.test(source))throw Error('Private/debug code in '+file);
  }
 }
 const media=files.filter(f=>/\.(webp|mp3|bin)$/.test(f));
@@ -23,8 +23,12 @@ for(const file of media){const id=path.relative(`${output}/game-assets/v/${revis
 const allJs=(await Promise.all(files.filter(f=>f.endsWith('.js')).map(f=>readFile(f,'utf8')))).join('');
 if(!media.length&&entries.some(e=>!allJs.includes(`/v/${revision}/${e.file}`)))throw Error('Missing cross-origin asset URL');
 if(!files.some(f=>/world\.worker.*\.js$/.test(f))||!files.some(f=>/engine-processor.*\.js$/.test(f)))throw Error('Missing worker/worklet');
-const sources=await walk('frontend/src');
+const sources=await walk('src/frontend');
 for(const file of sources.filter(f=>/\.(ts|js)$/.test(f)))if(/localStorage/.test(await readFile(file,'utf8'))&&!['distance.ts','preferences.ts'].includes(path.basename(file)))throw Error('Unapproved storage owner: '+file);
 const pagesBase=checkedPagesBase(process.env.VITE_PAGES_BASE_PATH??loadEnv('production',process.cwd(),'VITE_').VITE_PAGES_BASE_PATH);
-const html=await readFile(output+'/index.html','utf8');if(!html.includes('<h1>Rimmile</h1>')||!html.includes(`${pagesBase}assets/`))throw Error('Wrong Pages identity/base');
+const html=await readFile(output+'/index.html','utf8');
+if(!html.includes('<h1>Midmile</h1>'))throw Error('Wrong Pages identity');
+const publishedPaths=new Set(files.map(file=>pagesBase+path.relative(output,file).split(path.sep).join('/')));
+const entryUrls=Array.from(html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"/g),match=>match[1]);
+if(!entryUrls.length||entryUrls.some(url=>!publishedPaths.has(url)))throw Error('Frontend entry references a missing or incorrectly cased Pages resource');
 console.log(`Validated ${files.length} frontend files, ${media.length?'local':'external'} approved media, notices, worker/worklet and private exclusions.`);

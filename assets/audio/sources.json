@@ -15,7 +15,7 @@
     "runtimeBytes": 400762
   },
   {
-    "file": "rimmile-engine.bin",
+    "file": "midmile-engine.bin",
     "title": "Accepted stereo engine runtime banks",
     "source": "https://github.com/markeasting/engine-audio/tree/1f87722e952b0637c1b1cbce8a414a7bb0f37baa/public/audio/458",
     "license": "Owner-confirmed recording permission for public game delivery, 2026-10-15; not a grant of reuse rights to third parties. The code MIT notice does not establish recording provenance.",
@@ -48,5 +48,55 @@
         "bytes": 3598060
       }
     ]
+  },
+  {
+    "file": "rain.mp3",
+    "title": "Rain (loopable)",
+    "author": "Ylmir",
+    "source": "https://opengameart.org/content/rain-loopable",
+    "download": "https://opengameart.org/sites/default/files/Rain%20OGG.zip",
+    "license": "CC0 1.0 Universal",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": "2026-12-17",
+    "sourceSha256": "e68f3e1c77493cf43bec84cebff5043bff6be9ce16d59b24caa988cd460aa75b",
+    "runtimeSha256": "07ca1ff49ccf5bf65763c1f7194127fe28a0f5ba32be65a78026e9a8b721ac0f",
+    "processing": "3.ogg 5–28.8 s and 1.ogg 2–18.3 s from the OGG archive. Reduced stereo width and upper treble, high-pass at 115 Hz, levelled and soft limited. Stereo 44.1 kHz MP3 at 128 kbit/s without metadata. Independent equal-power overlaps at playback.",
+    "runtimeBytes": 642820
+  },
+  {
+    "file": "thunder.mp3",
+    "title": "Four thunder excerpts",
+    "license": "CC0 1.0 Universal",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "verified": "2026-12-17",
+    "recordings": [
+      {
+        "title": "big thunder clap",
+        "author": "seth-m",
+        "source": "https://freesound.org/people/seth-m/sounds/458015/",
+        "download": "https://cdn.freesound.org/previews/458/458015_3366749-hq.mp3",
+        "sourceSha256": "a3641e7c7a00edf79658c60de035fb845f8d81c104543382e8f91bdc7cb23fc3",
+        "startSeconds": [0.685]
+      },
+      {
+        "title": "Distant Thunder 4",
+        "author": "Fission9",
+        "source": "https://freesound.org/people/Fission9/sounds/581125/",
+        "download": "https://cdn.freesound.org/previews/581/581125_9395330-hq.mp3",
+        "sourceSha256": "b9df1ba92664cc955df66e52ac88cfa59035be0405ca4dc82b44c51cf1727096",
+        "startSeconds": [4.44]
+      },
+      {
+        "title": "Loud Thunder sounds.",
+        "author": "Rvgerxini",
+        "source": "https://freesound.org/people/Rvgerxini/sounds/620529/",
+        "download": "https://cdn.freesound.org/previews/620/620529_9453283-hq.mp3",
+        "sourceSha256": "8d3bd8467ec5424f2b4124e755ec2cbdb891f767bd2dd0267ef4c9d000042d0f",
+        "startSeconds": [35.59, 65.84]
+      }
+    ],
+    "runtimeSha256": "a65f984d3fdb1b443f7739b22c5c482a792cef597844ef0e268ed4bdbbc57f31",
+    "processing": "Seven seconds per excerpt with 200 ms leading and 300 ms trailing silence. Filtered at 37 Hz and 6.3 kHz, levelled and soft limited, with 4 ms attack and 1.1 s tail fade. Mono 44.1 kHz MP3 at 96 kbit/s without metadata.",
+    "runtimeBytes": 360803
   }
 ]

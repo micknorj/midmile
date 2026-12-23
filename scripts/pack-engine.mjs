@@ -3,10 +3,10 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
-import {ENGINE_ASSET,ENGINE_HEADER,ENGINE_BANKS} from '../frontend/src/audio/sample-pack.ts';
+import {ENGINE_ASSET,ENGINE_HEADER,ENGINE_BANKS} from '../src/frontend/audio/sample-pack.ts';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex'),parts=[ENGINE_HEADER];
 for(const bank of ENGINE_BANKS){
- const bytes=await readFile('.private/audio-reference/'+bank.id+'.wav');
+ const bytes=await readFile('.private/engine-'+bank.id+'.wav');
  if(bytes.length!==bank.bytes||hash(bytes)!==bank.sha256)throw Error('Accepted engine bank changed: '+bank.id);
  parts.push(bytes);
 }

@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-Please report suspected security vulnerabilities privately through [GitHub's private vulnerability reporting](https://github.com/micknorj/Rimmile/security/advisories/new), if available.
+Please report suspected security vulnerabilities privately through [GitHub's private vulnerability reporting](https://github.com/micknorj/midmile/security/advisories/new), if available.
 
 If private reporting is unavailable, open a general issue requesting a secure contact method **without** sharing exploit instructions or sensitive information.
 

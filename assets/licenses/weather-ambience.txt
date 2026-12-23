@@ -1,0 +1,21 @@
+Midmile weather recordings
+
+The authors published these recordings under CC0 1.0 Universal.
+https://creativecommons.org/publicdomain/zero/1.0/
+https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+Rain (loopable) by Ylmir
+https://opengameart.org/content/rain-loopable
+
+big thunder clap by seth-m
+https://freesound.org/people/seth-m/sounds/458015/
+
+Distant Thunder 4 by Fission9
+https://freesound.org/people/Fission9/sounds/581125/
+
+Loud Thunder sounds. by Rvgerxini
+https://freesound.org/people/Rvgerxini/sounds/620529/
+
+Midmile uses two layers of edited rain and four individual thunder excerpts.
+Download links, processing details and checksums are in assets/audio/sources.json
+(nature-sources.json in the distribution). These credits are voluntary.

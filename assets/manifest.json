@@ -98,20 +98,36 @@
       "license": "All Rights Reserved"
     },
     {
-      "id": "models/rimmile-vehicle.bin",
-      "file": "models/rimmile-vehicle.bin",
+      "id": "models/midmile-vehicle.bin",
+      "file": "models/midmile-vehicle.bin",
       "sha256": "dac83ae0cf0c9ae50df2d35a3315c1466136a3b49aec63fad958645c570d6509",
       "bytes": 3198504,
       "mime": "application/octet-stream",
       "license": "CGTrader-Royalty-Free-No-AI"
     },
     {
-      "id": "audio/rimmile-engine.bin",
-      "file": "audio/rimmile-engine.bin",
+      "id": "audio/midmile-engine.bin",
+      "file": "audio/midmile-engine.bin",
       "bytes": 9084465,
       "sha256": "185ee8df7f2b25a211702fe399f4bcb290fe051a59b81e0ba5ea323948f506e5",
       "mime": "application/octet-stream",
       "license": "Owner-Confirmed-Recording-Permission"
+    },
+    {
+      "id": "audio/rain.mp3",
+      "file": "audio/rain.mp3",
+      "sha256": "07ca1ff49ccf5bf65763c1f7194127fe28a0f5ba32be65a78026e9a8b721ac0f",
+      "bytes": 642820,
+      "mime": "audio/mpeg",
+      "license": "CC0-1.0"
+    },
+    {
+      "id": "audio/thunder.mp3",
+      "file": "audio/thunder.mp3",
+      "sha256": "a65f984d3fdb1b443f7739b22c5c482a792cef597844ef0e268ed4bdbbc57f31",
+      "bytes": 360803,
+      "mime": "audio/mpeg",
+      "license": "CC0-1.0"
     }
   ]
 }

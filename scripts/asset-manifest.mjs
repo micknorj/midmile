@@ -7,19 +7,37 @@ export async function reviewedAssets(manifestPath='assets/manifest.json'){
  if(manifest.version!==1||!Array.isArray(manifest.assets)||!manifest.assets.length)throw Error('Invalid public asset manifest');
  const seen=new Set(),entries=[];
  for(const entry of manifest.assets){
-  if(entry.id!==entry.file||! /^(textures\/[a-z0-9_/-]+\.webp|audio\/[a-z0-9_-]+\.mp3|models\/rimmile-vehicle\.bin|audio\/rimmile-engine\.bin)$/.test(entry.file)||seen.has(entry.id))throw Error('Unapproved/duplicate public asset');
+  if(entry.id!==entry.file||! /^(textures\/[a-z0-9_/-]+\.webp|audio\/[a-z0-9_-]+\.mp3|models\/midmile-vehicle\.bin|audio\/midmile-engine\.bin)$/.test(entry.file)||seen.has(entry.id))throw Error('Unapproved/duplicate public asset');
   seen.add(entry.id);const file=await realpath(resolve(root,entry.file)),within=relative(root,file);
   if(isAbsolute(within)||within.startsWith('..'))throw Error('Asset escaped reviewed root');
   const bytes=await readFile(file);
   if(bytes.length!==entry.bytes||hash(bytes)!==entry.sha256||bytes.length>25*1024*1024)throw Error('Asset integrity/size failed: '+entry.id);
   if(!['CC0-1.0','All Rights Reserved','CGTrader-Royalty-Free-No-AI','Owner-Confirmed-Recording-Permission'].includes(entry.license)||entry.mime!==(entry.file.endsWith('.bin')?'application/octet-stream':entry.file.endsWith('.mp3')?'audio/mpeg':'image/webp'))throw Error('Unreviewed asset rights/type');
-  if(entry.file==='models/rimmile-vehicle.bin'&&entry.license!=='CGTrader-Royalty-Free-No-AI')throw Error('Vehicle license must remain CGTrader Royalty Free No AI');
-  if(entry.file==='audio/rimmile-engine.bin'&&entry.license!=='Owner-Confirmed-Recording-Permission')throw Error('Engine recording permission must be preserved');
+  if(entry.file==='models/midmile-vehicle.bin'&&entry.license!=='CGTrader-Royalty-Free-No-AI')throw Error('Vehicle license must remain CGTrader Royalty Free No AI');
+  if(entry.file==='audio/midmile-engine.bin'&&entry.license!=='Owner-Confirmed-Recording-Permission')throw Error('Engine recording permission must be preserved');
   entries.push({...entry,source:file});
  }
- if(manifestPath==='assets/manifest.json'&&['models/rimmile-vehicle.bin','audio/rimmile-engine.bin'].some(id=>!seen.has(id)))throw Error('Required vehicle/engine resource missing from public manifest');
+ if(manifestPath==='assets/manifest.json'&&['models/midmile-vehicle.bin','audio/midmile-engine.bin'].some(id=>!seen.has(id)))throw Error('Required vehicle/engine resource missing from public manifest');
  const revision=hash(Buffer.from(JSON.stringify(manifest))).slice(0,20);
  return {manifest,entries,revision};
+}
+// The first Midmile release reused the two earlier generations' media.
+// Pin the ordered subset so adding field recordings never changes old URLs.
+export async function retainedGenerations({manifest, entries}) {
+ const previous = await reviewedAssets('assets/previous-manifest.json');
+ const prior = entries.filter(e=>!e.file.endsWith('.mp3')||e.file==='audio/night-crickets.mp3');
+ const files=new Set(prior.map(e=>e.file));
+ const first=JSON.stringify({...manifest,assets:manifest.assets.filter(e=>files.has(e.file))});
+ const initial=hash(Buffer.from(first)).slice(0,20);
+ if(initial!=='1fa98ab38a5619fdf9ec')throw Error('First Midmile release must remain immutable');
+ const original = first.replaceAll('midmile-', 'rimmile-');
+ const revision = hash(Buffer.from(original)).slice(0,20);
+ if (revision !== 'be07aa8235f7fa9dfaee') throw Error('Review retained media before replacing a published revision');
+ const legacy = prior.map(entry => {
+  const file = entry.file.replace('midmile-', 'rimmile-');
+  return {...entry, id:file, file};
+ });
+ return [...(prior.length===entries.length?[]:[{revision:initial,entries:prior}]),{revision, entries:legacy}, previous];
 }
 export function checkedAssetBase(value){
  if(!value)return '';
@@ -28,10 +46,9 @@ export function checkedAssetBase(value){
  return url.href.replace(/\/$/,'');
 }
 
-// Default local/standalone prefix is independent of repository display casing.
-// Release CI supplies the actual Pages metadata path, never a guessed repo name.
-export function checkedPagesBase(value='/rimmile/'){
- const raw=value||'/rimmile/',base=raw.endsWith('/')?raw:raw+'/';
+// Local builds default to the same lowercase project path as the Pages release.
+export function checkedPagesBase(value='/midmile/'){
+ const raw=value||'/midmile/',base=raw.endsWith('/')?raw:raw+'/';
  if(!/^\/(?:[A-Za-z0-9_.~-]+\/)*$/.test(base)||base.split('/').some(part=>part==='.'||part==='..'))throw Error('Pages base must be an absolute path without query, fragment or traversal');
  return base;
 }
