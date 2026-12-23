@@ -8,7 +8,7 @@ for(const generation of [current,...await retainedGenerations(current)])for(cons
  if(!response.ok||response.headers.get('access-control-allow-origin')!=='*'||!response.headers.get('content-type')?.startsWith(entry.mime)||(!response.headers.get('cache-control')?.includes('immutable')||response.headers.get('x-content-type-options')!=='nosniff'))throw Error('Asset headers/request failed: '+entry.id);
  if(hash(Buffer.from(await response.arrayBuffer()))!==entry.sha256)throw Error('Remote asset integrity failed: '+entry.id);
 }
-const response=await fetch(base+'/manifest.json',{signal:AbortSignal.timeout(30000)});
+const response=await fetch(assetBaseUrl+'/manifest.json',{signal:AbortSignal.timeout(30000)});
 if(!response.ok||!response.headers.get('content-type')?.startsWith('application/json')||response.headers.get('access-control-allow-origin')!=='*'||!response.headers.get('cache-control')?.includes('must-revalidate')||response.headers.get('x-content-type-options')!=='nosniff')throw Error('Remote manifest headers/request failed');
 const remote=await response.json();
 if(remote.version!==1||remote.revision!==revision||JSON.stringify(remote.assets)!==JSON.stringify(entries.map(({source,...entry})=>({...entry,url:`v/${revision}/${entry.file}`}))))throw Error('Remote manifest differs from reviewed assets');
