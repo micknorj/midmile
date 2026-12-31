@@ -40,10 +40,12 @@ export class SampleEngine {
     const carrier=Math.max(1250,rpm*1.15);
     const mix=Math.max(0,Math.min(1,(carrier-5500)/2400)),power=Math.max(0,Math.min(1,load));
     const low=Math.cos(mix*Math.PI*.5),high=Math.sin(mix*Math.PI*.5);
-    const on=Math.sin(power*Math.PI*.5),off=Math.cos(power*Math.PI*.5);
+    // Separate the recorded banks quickly on pedal lift while keeping equal power.
+    const pedal=power*power*(3-2*power);
+    const on=Math.sin(pedal*Math.PI*.5),off=Math.cos(pedal*Math.PI*.5);
     for(const layer of this.layers){
       const volume=(layer.id.startsWith('on')?on:off)*(layer.id.endsWith('low')?low:high);
-      smooth(layer.gain.gain,volume,time,.075);
+      smooth(layer.gain.gain,volume,time,.048);
       // All layers follow the same carrier. Linear cents-per-RPM offsets give
       // overlapping banks different firing pitches and sound like two engines.
       smooth(layer.source.playbackRate,Math.max(.14,Math.min(1.6,carrier/layer.rpm)),time,.045);

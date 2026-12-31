@@ -13,3 +13,7 @@ The accompanying poly-haven-sources.json records authors, source URLs and
 checksums. Original downloads are verified before packing. Albedo is sRGB;
 the lossless surface pack holds normal XY, roughness and ambient occlusion.
 No Poly Haven logo, website content, or sample render is included.
+
+The grass_path_2 scan supplies the ground surface. Midmile generates the
+individual blades and grass cards, root shade, moss tint and gravel relief
+procedurally. The CC0 notice above concerns the five listed scans.

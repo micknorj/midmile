@@ -5,23 +5,29 @@ import {DEFAULT_VOLUMES,type Volumes} from '../audio/drive-audio';
 import {DEFAULT_HANDLING,type Handling} from '../vehicle/handling';
 import {DEFAULT_GRAPHICS,legacyGraphics,validateGraphics,type Graphics} from '../rendering/graphics';
 
+import type {Paint} from '../vehicle/model';
 import type {TransmissionMode} from '../vehicle/drivetrain';
 
 export const PREFERENCES_KEY='midmile.preferences.v1';
-export interface Preferences {speedUnit:SpeedUnit;climate:Climate;transmission:TransmissionMode;graphics:Graphics;volumes:Volumes;handling:Handling;bindings:BindingMap;lights:boolean;fullscreen:boolean;}
-export function defaultPreferences():Preferences {return {speedUnit:'km/h',climate:validateClimate(null),transmission:'Automatic',graphics:{...DEFAULT_GRAPHICS},volumes:{...DEFAULT_VOLUMES},handling:{...DEFAULT_HANDLING},bindings:new ControlBindings().snapshot(),lights:true,fullscreen:false};}
+const SCHEMA=4;
+export interface Preferences {paint:Paint;speedUnit:SpeedUnit;climate:Climate;transmission:TransmissionMode;graphics:Graphics;volumes:Volumes;handling:Handling;bindings:BindingMap;lights:boolean;fullscreen:boolean;}
+export function defaultPreferences():Preferences {return {paint:'Satin White',speedUnit:'km/h',climate:validateClimate(null),transmission:'Automatic',graphics:{...DEFAULT_GRAPHICS},volumes:{...DEFAULT_VOLUMES},handling:{...DEFAULT_HANDLING},bindings:new ControlBindings().snapshot(),lights:true,fullscreen:false};}
 const object=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value);
 function validated(value:unknown):Preferences {
- const result=defaultPreferences();if(!object(value)||(value.version!==1&&value.version!==2&&value.version!==3))return result;
+ const result=defaultPreferences();if(!object(value)||(value.version!==1&&value.version!==2&&value.version!==3&&value.version!==SCHEMA))return result;
+ if(value.paint==='Matte Black')result.paint=value.paint;
  if(value.speedUnit==='mph')result.speedUnit='mph';
  result.climate=validateClimate(value.climate);
  result.graphics=validateGraphics(value.graphics,value.version===1&&['Auto','Low','Medium','High'].includes(value.quality as string)?legacyGraphics(value.quality):result.graphics);
  for(const group of ['volumes','handling'] as const){const fields=value[group];if(!object(fields))continue;
   for(const key of Object.keys(result[group])){const v=fields[key];if(typeof v==='number'&&Number.isFinite(v)&&v>=(group==='volumes'?0:-1)&&v<=1)(result[group] as unknown as Record<string,number>)[key]=v;}
  }
+ // Migrate the exact old factory mix to its gain-equivalent settings.
+ // Keep every explicitly customized mix, including zeroes.
+ if(value.version!==SCHEMA&&result.volumes.master===.7&&result.volumes.engine===.7&&result.volumes.environment===.65)result.volumes={...DEFAULT_VOLUMES};
  const bindings=new ControlBindings();
- if(value.version===3){if(bindings.restore(value.bindings))result.bindings=bindings.snapshot();}
- else result.bindings=migrateLegacyBindings(value.bindings)??result.bindings;
+ if(value.version===SCHEMA){if(bindings.restore(value.bindings))result.bindings=bindings.snapshot();}
+ else result.bindings=migrateLegacyBindings(value.bindings,value.version)??result.bindings;
  if(value.transmission==='Automatic'||value.transmission==='Manual')result.transmission=value.transmission;
  for(const key of ['lights','fullscreen'] as const)if(typeof value[key]==='boolean')result[key]=value[key];
  return result;
@@ -30,7 +36,7 @@ function validated(value:unknown):Preferences {
 export class PreferenceStore {
  constructor(private storage?:Pick<Storage,'getItem'|'setItem'>){}
  load(){try{const raw=this.storage?.getItem(PREFERENCES_KEY);return raw&&raw.length<=8192?validated(JSON.parse(raw)):defaultPreferences();}catch{return defaultPreferences();}}
- save(value:Preferences){try{this.storage?.setItem(PREFERENCES_KEY,JSON.stringify({version:3,...validated({version:3,...value})}));}catch{/* Blocked/quota-limited storage leaves current preferences usable in memory. */}}
+ save(value:Preferences){try{this.storage?.setItem(PREFERENCES_KEY,JSON.stringify({version:SCHEMA,...validated({version:SCHEMA,...value})}));}catch{/* Blocked/quota-limited storage leaves current preferences usable in memory. */}}
 }
 export function browserPreferences(){
  let storage:Storage|undefined;

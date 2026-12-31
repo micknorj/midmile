@@ -1,10 +1,14 @@
 import { chromium, webkit } from '@playwright/test';
 import { createServer } from 'vite';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { reviewedAssets } from './asset-manifest.mjs';
+import { trackAllocations } from './profile-memory.mjs';
 
 // Local diagnostic, never part of the browser build. Run browsers sequentially.
 const engine = process.argv.includes('--chromium') ? 'chromium' : 'webkit';
 const native = engine === 'chromium' && process.argv.includes('--native');
+const uncapped = process.argv.includes('--uncapped');
+const mediaBytes = (await reviewedAssets()).entries.reduce((total, entry) => total + entry.bytes, 0);
 const sweepOnly=process.argv.includes('--sweep-only');
 const routeScenes=process.argv.includes('--route-scenes');
 const waterScene=process.argv.includes('--water');
@@ -14,7 +18,7 @@ if(!Number.isFinite(speedKmh)||speedKmh<100||speedKmh>350)throw Error('Profile s
 const seconds=Number(process.argv.find(a=>a.startsWith('--seconds='))?.split('=')[1]??18);
 if(!Number.isFinite(seconds)||seconds<18||seconds>600)throw Error('Profile duration must be 18–600 seconds.');
 const onlyQuality=process.argv.find(a=>a.startsWith('--quality='))?.split('=')[1];
-if(onlyQuality&&!['Auto','Low','Medium','High'].includes(onlyQuality))throw Error('Invalid profile quality');
+if(onlyQuality&&!['Auto','Low','Medium','High','Ultra'].includes(onlyQuality))throw Error('Invalid profile quality');
 const finiteCompare=process.argv.includes('--finite-compare');
 const releaseCompare=process.argv.includes('--release-compare');
 const observations=[];
@@ -24,27 +28,44 @@ const server = await createServer({configFile:'vite.config.ts', mode: 'test', se
 let browser;
 async function openSettings(page){if(await page.locator('#settings-page').isHidden())await page.locator('#landing-settings').click();}
 async function resume(page){if(await page.locator('#settings-page').isVisible())await page.locator('#settings-back').click();if(await page.locator('#play').isVisible())await page.locator('#play').click();}
-async function chooseQuality(page,quality){await openSettings(page);for(const key of ['resolution','shadows','trees','grass','terrain','distant'])await page.locator(`[data-graphics="${key}"][data-value="${quality==='Auto'&&key!=='resolution'?'Medium':quality}"]`).click();}
+async function chooseQuality(page,quality){
+  await openSettings(page);
+  const resolution=quality==='Ultra'?'High':quality;
+  const preset=quality==='Auto'?'Medium':quality;
+  await page.locator(`[data-graphics="resolution"][data-value="${resolution}"]`).click();
+  await page.locator(`[data-preset][data-value="${preset}"]`).click();
+  if(await page.locator(`[data-graphics]:not([data-graphics="resolution"])[data-value="${preset}"][aria-pressed="true"]`).count()!==5)throw Error('Preset did not set all detail controls.');
+}
 try {
   await server.listen();
-  browser = await (engine === 'chromium' ? chromium : webkit).launch(engine === 'chromium' ? { args: native ? (process.platform==='win32'?['--use-angle=d3d11']:[]) : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : {});
+  const args=native ? (process.platform==='win32'?['--use-angle=d3d11']:[]) : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+  if(uncapped)args.push('--disable-frame-rate-limit','--disable-gpu-vsync');
+  browser = await (engine === 'chromium' ? chromium : webkit).launch(engine === 'chromium' ? { args } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   page.setDefaultTimeout(90000);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.addInitScript(trackAllocations);
   await page.addInitScript(() => {
-    const buffers=new Map(),data=WebGL2RenderingContext.prototype.bufferData,release=WebGL2RenderingContext.prototype.deleteBuffer;
-    WebGL2RenderingContext.prototype.bufferData=function(target,source,usage,...range){
-      const buffer=this.getParameter(target===this.ARRAY_BUFFER?this.ARRAY_BUFFER_BINDING:this.ELEMENT_ARRAY_BUFFER_BINDING);
-      buffers.set(buffer,typeof source==='number'?source:source?.byteLength??0);return data.call(this,target,source,usage,...range);
-    };
-    WebGL2RenderingContext.prototype.deleteBuffer=function(buffer){buffers.delete(buffer);return release.call(this,buffer);};
-    window.__graphicsMemory=()=>({buffers:buffers.size,bufferBytes:[...buffers.values()].reduce((a,b)=>a+b,0),jsHeapBytes:performance.memory?.usedJSHeapSize??null,caveat:'Tracked GL buffer allocation sizes and Chromium JS heap; not total GPU/driver/process working memory.'});
     const original = crypto.getRandomValues.bind(crypto);
     crypto.getRandomValues = values => { original(values); if (values instanceof Uint32Array && values.length === 1) values[0] = 1942; return values; };
   });
   await page.goto('http://127.0.0.1:5176/');
+  await page.evaluate(async()=>{
+    const {VehiclePhysics}=await import('/src/frontend/vehicle/physics.ts');
+    const resolve=VehiclePhysics.prototype.resolveCollisions,step=VehiclePhysics.prototype.step;
+    let candidates=0,simulated=0;
+    window.__checkRate=()=>simulated?Math.round(candidates/simulated):null;
+    window.__resetRate=()=>{candidates=simulated=0;};
+    VehiclePhysics.prototype.step=function(dt,input){simulated+=dt;return step.call(this,dt,input);};
+    VehiclePhysics.prototype.resolveCollisions=function(...args){
+      const result=resolve.apply(this,args);
+      // Original implementation visited every entry in all three solver passes.
+      candidates+=this.collisionChecks??3*this.obstacles.reduce((n,batch)=>n+batch.length,0);
+      return result;
+    };
+  });
   if(highSpeed)await page.evaluate(async(speedKmh)=>{
     const {VehiclePhysics}=await import('/src/frontend/vehicle/physics.ts'),{roadAt}=await import('/src/frontend/world/road.ts');const step=VehiclePhysics.prototype.step;
     window.__profileRestorePhysics=()=>{VehiclePhysics.prototype.step=step;};
@@ -71,21 +92,32 @@ try {
       follow.apply(this,args);
       if(window.__gpuProfile.pinCamera){const pose=this.rtPinnedCamera;this.camera.position.copy(pose.position);this.camera.quaternion.copy(pose.quaternion);this.camera.fov=pose.fov;this.camera.updateProjectionMatrix();}
     };
-    GameView.prototype.render=function(elapsed=0){
+    GameView.prototype.render=function(elapsed=0,prepare){
       window.__profileScene=this.scene;
       const mask=window.__gpuProfile.mask,hidden=[],shadows=this.renderer.shadowMap.enabled;
       if(mask==='no-shadows')this.renderer.shadowMap.enabled=false;
-      if(mask==='no-ground'||mask==='no-foliage'||mask==='no-images'||mask==='no-water')this.scene.traverse(object=>{
-        if(!object.isMesh||!object.visible)return;
-        const materials=Array.isArray(object.material)?object.material:[object.material];
-        const hide=materials.some(mat=>mask==='no-ground'?/midmile-(terrain|asphalt|gravel|water)-/.test(mat.customProgramCacheKey()):mask==='no-water'?mat.customProgramCacheKey().includes('midmile-water-'):mask==='no-images'?mat.customProgramCacheKey().includes('midmile-tree-impostor'):mat.alphaTest>.3||mat.customProgramCacheKey().includes('fade-grass'))
-          ||mask==='no-foliage'&&object.customDepthMaterial?.map?.isCanvasTexture;
-        if(hide){hidden.push(object);object.visible=false;}
-      });
+      // Visibility packing runs in prepare. Apply the diagnostic mask after
+      // it so a moving camera or an LOD transition cannot undo the isolation.
+      const isolate=mask==='no-ground'||mask==='no-foliage'||mask==='no-images'||mask==='no-water';
+      const prepareScene=isolate?()=>{
+        prepare?.();
+        this.scene.traverse(object=>{
+          if(!object.isMesh||!object.visible)return;
+          const materials=Array.isArray(object.material)?object.material:[object.material];
+          const hide=materials.some(mat=>{
+            const key=mat.customProgramCacheKey();
+            if(mask==='no-ground')return /midmile-(terrain|asphalt|gravel|water)-/.test(key);
+            if(mask==='no-water')return key.includes('midmile-water-');
+            if(mask==='no-images')return key.includes('midmile-tree-impostor');
+            return mat.alphaTest>.3||key.includes('fade-grass')||object.customDepthMaterial?.map?.isCanvasTexture;
+          });
+          if(hide){hidden.push(object);object.visible=false;}
+        });
+      }:prepare;
       const gl=this.renderer.getContext();
       if(this.rtProfileSlots===undefined){state.timer=gl.getExtension('EXT_disjoint_timer_query_webgl2');this.rtProfileSlots=state.timer?Array.from({length:4},()=>({query:gl.createQuery(),pending:false,epoch:0})):[];}
       const restore=()=>{for(const object of hidden)object.visible=true;this.renderer.shadowMap.enabled=shadows;};
-      if(!state.timer){try{return draw.call(this,elapsed);}finally{restore();}}
+      if(!state.timer){try{return draw.call(this,elapsed,prepareScene);}finally{restore();}}
       const disjoint=gl.getParameter(state.timer.GPU_DISJOINT_EXT);
       for(const slot of this.rtProfileSlots)if(slot.pending&&gl.getQueryParameter(slot.query,gl.QUERY_RESULT_AVAILABLE)){
         if(!disjoint&&slot.epoch===state.epoch){state.values.push(gl.getQueryParameter(slot.query,gl.QUERY_RESULT)/1e6);if(state.values.length>240)state.values.shift();}slot.pending=false;
@@ -93,7 +125,7 @@ try {
       if(disjoint){state.values=[];state.epoch++;}
       const slot=elapsed>0&&this.queue.ready()?this.rtProfileSlots.find(q=>!q.pending):undefined;
       if(slot){gl.beginQuery(state.timer.TIME_ELAPSED_EXT,slot.query);slot.epoch=state.epoch;}
-      try{return draw.call(this,elapsed);}finally{if(slot){gl.endQuery(state.timer.TIME_ELAPSED_EXT);slot.pending=true;}restore();}
+      try{return draw.call(this,elapsed,prepareScene);}finally{if(slot){gl.endQuery(state.timer.TIME_ELAPSED_EXT);slot.pending=true;}restore();}
     };
     GameView.prototype.dispose=function(){const gl=this.renderer.getContext();for(const slot of this.rtProfileSlots??[])gl.deleteQuery(slot.query);return dispose.call(this);};
   });
@@ -109,6 +141,8 @@ try {
     const debug = gl.getExtension('WEBGL_debug_renderer_info');
     return { renderer: debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : 'unavailable', vendor: debug ? gl.getParameter(debug.UNMASKED_VENDOR_WEBGL) : 'unavailable', dpr: devicePixelRatio, timerQueries: !!gl.getExtension('EXT_disjoint_timer_query_webgl2') };
   });
+  console.log({hardware,uncapped,mediaBytes});
+  if(native&&(/swiftshader|llvmpipe|microsoft basic render|software/i.test(hardware.renderer)||process.platform==='win32'&&!/D3D11/i.test(hardware.renderer)))throw Error('Native GPU unavailable');
   const presets = [];
   if(waterScene){
     await page.evaluate(async()=>{
@@ -120,10 +154,10 @@ try {
       window.__gpuProfile.pinCamera=true;
     });
   }
-  for (const quality of onlyQuality?[onlyQuality]:(sweepOnly||routeScenes)?['High']:['Low', 'Medium', 'High']) {
+  for (const quality of onlyQuality?[onlyQuality]:(sweepOnly||routeScenes)?['High']:['Low', 'Medium', 'High','Ultra']) {
     await page.keyboard.press('Escape');
     await chooseQuality(page,quality);
-    await page.evaluate(()=>window.__gpuProfile.reset());
+    await page.evaluate(()=>{window.__gpuProfile.reset();window.__resetRate();});
     await resume(page);
     for(let elapsed=0;elapsed<seconds;elapsed+=Math.min(15,seconds-elapsed)){
       await page.waitForTimeout(Math.min(15,seconds-elapsed)*1000);
@@ -131,7 +165,9 @@ try {
     }
     const snapshot = await page.evaluate(() => window.__midmile.snapshot());
     const gpu=await page.evaluate(()=>window.__gpuProfile.read());
-    const memory=await page.evaluate(()=>window.__graphicsMemory());presets.push({ quality, ...snapshot, gpu,memory });
+    const memory=await page.evaluate(()=>window.__graphicsMemory());
+    const collisionChecksPerSecond=await page.evaluate(()=>window.__checkRate());
+    presets.push({quality,...snapshot,gpu,memory,mediaBytes,collisionChecksPerSecond,uncapped});
     console.log(`${engine} ${quality}: ${snapshot.performance.samples} frames, median ${snapshot.performance.frameMedianMs.toFixed(1)} ms, p95 ${snapshot.performance.frameP95Ms.toFixed(1)} ms, GPU ${gpu.medianMs?.toFixed(1)??'unavailable'} ms, ${snapshot.calls} calls/${snapshot.triangles} triangles`);
     await page.screenshot({ path: `test-results/profile-${profileKey}-${quality.toLowerCase()}.png` });
     const frame=await page.evaluate(()=>window.__midmile.inspectFrame());
@@ -199,7 +235,11 @@ try {
     await page.evaluate(mask=>{window.__gpuProfile.mask=mask;},mask);await page.waitForTimeout(2000);
     await page.evaluate(()=>window.__gpuProfile.reset());await page.waitForTimeout(5000);
     if(finiteCompare){const frame=await page.evaluate(()=>window.__midmile.inspectFrame());await writeFile(`test-results/profile-${profileKey}-${mask}-scene.png`,Buffer.from(frame.split(',')[1],'base64'));await page.keyboard.press('Escape');await resume(page);}
-    const gpu=await page.evaluate(()=>window.__gpuProfile.read());if(gpu.available&&gpu.samples===0)throw new Error('GPU isolation submitted no measured frames.');sweep.push({component:mask||'full-high',gpu});console.log('GPU isolation',mask||'full-high',gpu);
+    const gpu=await page.evaluate(()=>window.__gpuProfile.read());
+    if(gpu.available&&gpu.samples===0)throw new Error('GPU isolation submitted no measured frames.');
+    const component=mask||`full-${presets.at(-1).quality.toLowerCase()}`;
+    const {triangles,calls}=await page.evaluate(()=>window.__midmile.snapshot());
+    sweep.push({component,gpu,triangles,calls});console.log('GPU isolation',component,gpu,triangles,calls);
   }
   await page.evaluate(()=>window.__gpuProfile.mask='');
   await page.keyboard.press('Escape');

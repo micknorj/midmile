@@ -4,8 +4,8 @@ import {VEHICLE} from './config';
 export const DYNAMICS={
   mass:1800, gravity:9.81, frontWeight:.43, centreHeight:.46,
   yawInertia:3100, pitchInertia:2700, rollInertia:850,
-  wheelInertia:2.8, spring:[42000,55000], damper:[2700,3200],
-  antiRoll:[8500,9500], cornering:[82000,108000],
+  wheelInertia:2.8, spring:[38000,50000], damper:[2700,3200],
+  antiRoll:[7900,8800], cornering:[82000,108000],
   longitudinalStiffness:90000, relaxationLength:.25,
   frontDrive:.3, frontBrake:.64, maximumBrake:14,
   drag:.5*1.225*.72, downforce:[.16,.23],

@@ -1,11 +1,12 @@
 import {TERRAIN_BAND_CELLS} from './terrain-lod';
 import {generateTunnel} from './tunnels';
-import { deckAt, CHUNK_LENGTH, ROAD_STEP, BRIDGE_HALF_WIDTH, bridgeAt, riverChannelAt, roadAt, smooth,roadShoulderWidth,tunnelAt } from './road';
+import { deckAt, deckSection, CHUNK_LENGTH, ROAD_STEP, BRIDGE_HALF_WIDTH, bridgeAt, riverChannelAt, roadAt, smooth,roadShoulderWidth,tunnelAt } from './road';
 import { grassCover } from './habitat';
 import { forestCover,generateScenery, type SceneryData } from './scenery';
-import { terrainRow, TERRAIN_STEP, terrainMeshHeight } from './terrain-grid';
+import { terrainRow, TERRAIN_STEP, TERRAIN_ROWS, terrainMeshHeight, writeTerrainPositions } from './terrain-grid';
+import { crossSectionHeight, shoulderWidthAt } from './surface';
 
-export interface ChunkData { id: number;terrainFine:Uint8Array; terrainBounds:Float32Array; tunnel:Float32Array; tunnelLamps:Float32Array; structure:Float32Array;excavation:Float32Array; terrain: Float32Array; terrainNormals: Float32Array; colors: Float32Array; road: Float32Array; shoulder: Float32Array; shoulderColors:Float32Array;markings: Float32Array; water: Float32Array; waterColors:Float32Array; scenery: SceneryData; }
+export interface ChunkData { id: number;terrainFine:Uint8Array; terrainBounds:Float32Array; tunnel:Float32Array; tunnelNormals:Float32Array; tunnelLamps:Float32Array; structure:Float32Array;excavation:Float32Array; terrain: Float32Array; terrainNormals: Float32Array; colors: Float32Array; road: Float32Array; roadColors:Uint8Array; shoulder: Float32Array; shoulderColors:Float32Array;markings: Float32Array; water: Float32Array; waterColors:Float32Array; scenery: SceneryData; }
 
 function quad(out: number[], a: number[], b: number[], c: number[], d: number[]) {
   out.push(...a, ...c, ...b, ...b, ...c, ...d);
@@ -13,30 +14,44 @@ function quad(out: number[], a: number[], b: number[], c: number[], d: number[])
 
 // Coarse and full terrain carry the same habitat across every chunk seam.
 // Suppress turf beside the pavement, leaving the ground below spans intact.
-export function terrainColors(row:ReturnType<typeof terrainRow>, z:number, seed:number) {
+export function writeTerrainColors(row:ReturnType<typeof terrainRow>, z:number, seed:number, colors:Float32Array, at=0) {
   const river=riverChannelAt(z,seed), road=roadAt(z,seed);
-  return Array.from(row.x,(x,i)=>{
-    const y=row.y[i], bank=Math.max(0,Math.abs(x-river.x)-river.halfWidth);
+  for(let i=0;i<row.x.length;i++) {
+    const x=row.x[i], y=row.y[i], bank=Math.max(0,Math.abs(x-river.x)-river.halfWidth);
     const moisture=Math.exp(-bank/38-Math.max(0,y-river.y)/26);
     const offset=Math.abs(x-road.x);
     const verge=Math.abs(y-road.y)<1.5?smooth((offset-3.4)/1.9):1;
     const canopy=Math.abs(y-road.y)<4?smooth((offset-6)/9):1;
-    return [forestCover(x,z,seed,y)*canopy,moisture,grassCover(x,z,seed)*verge];
-  });
+    colors[at++]=forestCover(x,z,seed,y)*canopy;
+    colors[at++]=moisture;
+    // A mossy base remains in the narrow strip of short growth. Dry
+    // clearings can still reach the shoulder and the woodland floor.
+    const tuft=grassCover(x,z,seed);
+    const fringe=Math.abs(y-road.y)<2 ? smooth((offset-4.55)/1.68)*(1-smooth((offset-9)/5)) : 0;
+    colors[at++]=(tuft+.23*fringe*(1-tuft))*verge;
+  }
 }
 
 export function generateChunk(id: number, seed: number): ChunkData {
-  const terrain: number[] = [], terrainNormals: number[] = [], colors: number[] = [], road: number[] = [], shoulder: number[] = [],shoulderColors:number[]=[];const markings: number[] = [], water: number[] = [],structure:number[]=[];
+  const road: number[] = [], shoulder: number[] = [],shoulderColors:number[]=[];const markings: number[] = [], water: number[] = [],structure:number[]=[];
   const start = id * CHUNK_LENGTH;
-  const rowColors=(row:ReturnType<typeof terrainRow>,z:number)=>terrainColors(row,z,seed);
-  let first=terrainRow(start,seed),firstColors=rowColors(first,start);
+  let first=terrainRow(start,seed);
+  const components=first.x.length*3;
+  const terrain=new Float32Array((TERRAIN_ROWS+1)*components);
+  const terrainNormals=new Float32Array(terrain.length),colors=new Float32Array(terrain.length);
+  const writeRow=(row:typeof first,index:number)=>{
+    const offset=index*components,localZ=index*TERRAIN_STEP;
+    writeTerrainPositions(row,terrain,offset,localZ);
+    terrainNormals.set(row.normals,offset);
+    writeTerrainColors(row,start+localZ,seed,colors,offset);
+  };
+  writeRow(first,0);
   const terrainFine=new Uint8Array(first.x.length-1);
   const terrainBounds=new Float32Array(Math.ceil((first.x.length-1)/TERRAIN_BAND_CELLS)*6);
   for(let i=0;i<terrainBounds.length;i+=6)terrainBounds.set([Infinity,Infinity,0,-Infinity,-Infinity,CHUNK_LENGTH],i);
-  for (let row = 0; row < CHUNK_LENGTH / TERRAIN_STEP; row++) {
-    const z = start + row * TERRAIN_STEP, next = terrainRow(z + TERRAIN_STEP, seed),nextColors=rowColors(next,z+TERRAIN_STEP);
-    const point = (data: typeof first, i: number, localZ: number) => [data.x[i], data.y[i], localZ];
-    const normal = (data: typeof first, i: number) => Array.from(data.normals.subarray(i * 3, i * 3 + 3));
+  for (let row = 0; row < TERRAIN_ROWS; row++) {
+    const z = start + row * TERRAIN_STEP, next = terrainRow(z + TERRAIN_STEP, seed);
+    writeRow(next,row+1);
     const waterA=riverChannelAt(z,seed),waterB=riverChannelAt(z+TERRAIN_STEP,seed);
     for (let cell = 0; cell < first.x.length - 1; cell++) {
       // Keep channel/shore columns fine in every LOD: decimating migrating
@@ -50,25 +65,15 @@ export function generateChunk(id: number, seed: number): ChunkData {
       terrainBounds[at+1]=Math.min(terrainBounds[at+1],first.y[cell],next.y[cell],first.y[cell+1],next.y[cell+1]);
       terrainBounds[at+3]=Math.max(terrainBounds[at+3],first.x[cell+1],next.x[cell+1]);
       terrainBounds[at+4]=Math.max(terrainBounds[at+4],first.y[cell],next.y[cell],first.y[cell+1],next.y[cell+1]);
-      quad(terrain, point(first, cell, z - start), point(first, cell + 1, z - start), point(next, cell, z + TERRAIN_STEP - start), point(next, cell + 1, z + TERRAIN_STEP - start));
-      quad(terrainNormals, normal(first, cell), normal(first, cell + 1), normal(next, cell), normal(next, cell + 1));
-      quad(colors,firstColors[cell],firstColors[cell+1],nextColors[cell],nextColors[cell+1]);
     }
-    first=next;firstColors=nextColors;
+    first=next;
   }
   const strip = (out: number[], z: number, from: number, to: number, lift: number, length = ROAD_STEP) => {
     const a = roadAt(z, seed), b = roadAt(z + length, seed);
-    const width=(at:number,side:number)=>tunnelAt(at,seed)?5.4:deckAt(at,seed)?BRIDGE_HALF_WIDTH:roadShoulderWidth(at,seed,side);
+    const width=(at:number,side:number)=>shoulderWidthAt(at,seed,side);
     const edge=(p:typeof a,offset:number)=>Math.max(0,Math.min(1,(Math.abs(offset)-3.4)/Math.max(.01,width(p.z,Math.sign(offset))-3.4)));
-    const height = (p: typeof a, offset: number) => {
-      const level=p.y+offset*p.bank-.018*Math.abs(offset)+lift;
-      if(out!==shoulder||deckAt(p.z,seed)||tunnelAt(p.z,seed))return level;
-      // Both visible strips meet the asphalt at its exact edge height.
-      // Keep the hidden foundation below the crown to avoid coplanar faces.
-      if(from===-3.4&&to===3.4)return level;
-      const blend=edge(p,offset);
-      return (level-lift)*(1-blend)+terrainMeshHeight(p.x+offset,p.z,seed)*blend;
-    };
+    // Only markings and the hidden foundation are offset from wheel contact.
+    const height = (p: typeof a, offset: number) => crossSectionHeight(p,offset,seed)+lift;
     const af=out===shoulder&&from<-3.4?-width(z,-1):from,at=out===shoulder&&to>3.4?width(z,1):to;
     const bf=out===shoulder&&from<-3.4?-width(z+length,-1):from,bt=out===shoulder&&to>3.4?width(z+length,1):to;
     quad(out, [a.x + af, height(a, af), z - start], [a.x + at, height(a, at), z - start], [b.x + bf, height(b, bf), z + length - start], [b.x + bt, height(b, bt), z + length - start]);
@@ -119,7 +124,7 @@ export function generateChunk(id: number, seed: number): ChunkData {
       beam(z,-BRIDGE_HALF_WIDTH,BRIDGE_HALF_WIDTH,-.026,-.85,true);
     }
 
-    strip(shoulder,z,-5.3,-3.4,-.025);strip(shoulder,z,-3.4,3.4,-.025);strip(shoulder,z,3.4,5.3,-.025);
+    strip(shoulder,z,-5.3,-3.4,0);strip(shoulder,z,-3.4,3.4,-.025);strip(shoulder,z,3.4,5.3,0);
     strip(road, z, -3.4, 0, 0); strip(road, z, 0, 3.4, 0);
     strip(markings, z, -3.19, -3.07, .015);
     strip(markings, z, 3.07, 3.19, .015);
@@ -128,6 +133,24 @@ export function generateChunk(id: number, seed: number): ChunkData {
     const offsets=[-1,-7/13,0,7/13,1];
     for(let bank=0;bank<offsets.length-1;bank++) quad(water, [a.x+offsets[bank]*a.halfWidth,a.y,z-start], [a.x+offsets[bank+1]*a.halfWidth,a.y,z-start], [b.x+offsets[bank]*b.halfWidth,b.y,z+ROAD_STEP-start], [b.x+offsets[bank+1]*b.halfWidth,b.y,z+ROAD_STEP-start]);
   }
+  // Two mirrored six-vertex strips per station. R encodes the distance
+  // from the crown. G interpolates to zero at each expansion joint.
+  const roadColors=new Uint8Array(road.length);
+  const edge=[1,1,0,0,1,0,0,0,1,1,0,1];
+  const distanceAt=(z:number)=>{
+    const span=bridgeAt(z,seed);
+    return span.active&&(z===span.end||z===deckSection(z,span))?0:255;
+  };
+  let before=distanceAt(start);
+  for(let segment=0;segment<CHUNK_LENGTH/ROAD_STEP;segment++){
+    const after=distanceAt(start+(segment+1)*ROAD_STEP);
+    for(let vertex=0;vertex<12;vertex++){
+      const offset=3*(segment*12+vertex);
+      roadColors[offset]=edge[vertex]*255;
+      roadColors[offset+1]=road[offset+2]===segment*ROAD_STEP?before:after;
+    }
+    before=after;
+  }
   const waterColors:number[]=[];
   for(let i=0;i<water.length;i+=3){
     const z=water[i+2]+start,a=riverChannelAt(z-.5,seed),b=riverChannelAt(z+.5,seed);
@@ -135,5 +158,5 @@ export function generateChunk(id: number, seed: number): ChunkData {
     waterColors.push(Math.max(0,water[i+1]-terrainMeshHeight(water[i],z,seed)),.5+dx/length*direction*speed*.5,.5+direction/length*speed*.5);
   }
   const tunnel=generateTunnel(id,seed),scenery=generateScenery(id,seed);scenery.obstacles.push(...tunnel.obstacles,...abutments);
-  return { id,terrainFine,terrainBounds,tunnel:tunnel.lining,tunnelLamps:tunnel.lamps,structure:new Float32Array(structure),excavation:tunnel.excavation, terrain: new Float32Array(terrain), terrainNormals: new Float32Array(terrainNormals), colors: new Float32Array(colors), road: new Float32Array(road), shoulder: new Float32Array(shoulder),shoulderColors:new Float32Array(shoulderColors), markings: new Float32Array(markings), water: new Float32Array(water), waterColors:new Float32Array(waterColors), scenery };
+  return { id,terrainFine,terrainBounds,tunnel:tunnel.lining,tunnelNormals:tunnel.normals,tunnelLamps:tunnel.lamps,structure:new Float32Array(structure),excavation:tunnel.excavation, terrain,terrainNormals,colors, road: new Float32Array(road), roadColors, shoulder: new Float32Array(shoulder),shoulderColors:new Float32Array(shoulderColors), markings: new Float32Array(markings), water: new Float32Array(water), waterColors:new Float32Array(waterColors), scenery };
 }

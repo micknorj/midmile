@@ -1,17 +1,25 @@
-Incorporated Rimmile vehicle resource
+Incorporated Midmile vehicle resource
 Source: AnatolianStudios, CGTrader model 7588572, Lamborghiini Revuelto
 https://www.cgtrader.com/free-3d-models/car/sport-car/lamborghiini-revuelto
 License shown by the source listing: Royalty Free License (no AI).
 Terms: https://www.cgtrader.com/pages/terms-and-conditions (21A and 21B).
 
 The source author retains model rights. Third-party marks/design rights are not
-claimed by Rimmile. The model is used as an unbranded incorporated game resource,
+claimed by Midmile. The model is used as an unbranded incorporated game resource,
 not offered as a standalone GLB. No permission for standalone redistribution,
-resale or AI training is granted by Rimmile's source publication.
+resale or AI training is granted by Midmile's source publication.
 
 The project owner explicitly approved public delivery of the optimized game
 resource on 2026-10-15 after disclosure that browser assets remain extractable.
-The protected master and optimized source GLB remain private and unchanged.
+The protected master and raw models remain private. The current derivative
+rebuilds the nose and paint panels and reuses the previously reviewed rig.
+It restores the master’s clear lamp covers. Midmile generates the light
+guides, projector lenses and surrounds in scripts/vehicle-optics.py.
+The rear guides follow the curved housings in the previously reviewed rig.
+Midmile generates the carbon weave and tread normals from periodic height
+functions in scripts/vehicle-preview.py using the reviewed UVs. No external
+texture images or lettering are embedded in those two maps. The 2026-10-15
+approval records the earlier resource. The current release requires owner review.
 Authenticated encryption packages the resource; its browser-side key is public.
 This is not extraction-proof DRM or a guarantee of all third-party clearances.
 The original asset's historical unverified-license metadata is preserved; this

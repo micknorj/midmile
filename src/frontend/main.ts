@@ -5,7 +5,7 @@ import {type Handling} from './vehicle/handling';
 import {transition,type AppState,type AppEvent} from './app/state';
 import type {Game} from './app/game';
 import {currentPreset,preset,validateGraphics,type Detail,type Graphics} from './rendering/graphics';
-import {ControlBindings,ACTIONS,keyLabel,type DriveAction} from './input/bindings';
+import {ControlBindings,ACTIONS,keyLabel,bindingErrorText,type DriveAction} from './input/bindings';
 import {DriveAudio,type Volumes} from './audio/drive-audio';
 
 const element=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -18,6 +18,16 @@ const bindings=new ControlBindings(),volumes:Volumes={...saved.volumes};bindings
 let state:AppState='landing',game:Game|undefined,sessionAudio:DriveAudio|undefined;
 let boot:Promise<void>|undefined,loadAttempt=0,worldReady=false,pendingDrive=false,progress=0;
 let transmission=saved.transmission;
+let paint=saved.paint;
+const paintOptions=document.querySelectorAll<HTMLButtonElement>('[data-paint]');
+function showPaint(){
+  for(const option of paintOptions)option.setAttribute('aria-pressed',String(option.dataset.paint===paint));
+}
+for(const option of paintOptions)option.addEventListener('click',()=>{
+  paint=option.dataset.paint==='Matte Black'?'Matte Black':'Satin White';
+  showPaint();game?.setPaint(paint);savePreferences();
+});
+showPaint();
 let speedUnit=saved.speedUnit,shownSpeed=0;
 const unitButtons=document.querySelectorAll<HTMLButtonElement>('[data-speed-unit]');
 function updateSpeed(forward:number,lateral:number){
@@ -51,7 +61,7 @@ for (const key of ['time','weather','lightning'] as const) {
   }
 }
 const graphics:Graphics={...saved.graphics};let capture:DriveAction|undefined;
-function savePreferences(){preferences.save({speedUnit,climate,transmission,graphics,volumes,handling,bindings:bindings.snapshot(),lights:lightsOn,fullscreen:fullscreenIntent});}
+function savePreferences(){preferences.save({paint,speedUnit,climate,transmission,graphics,volumes,handling,bindings:bindings.snapshot(),lights:lightsOn,fullscreen:fullscreenIntent});}
 function showGraphics(){
  const active=currentPreset(graphics);
  element('preset-label').textContent=active==='Custom'?'Preset (Custom)':'Preset';
@@ -66,10 +76,16 @@ function audioAvailability(available:boolean){
   element('audio-status').textContent=available?'':'Audio unavailable.';
 }
 audioAvailability(typeof AudioContext!=='undefined');
-function renderBindings(){
+let bindingTimer:number|undefined;
+function renderBindings(feedback=''){
+  window.clearTimeout(bindingTimer);
+  element('binding-status').textContent=feedback;
+  if(feedback)bindingTimer=window.setTimeout(()=>{capture=undefined;renderBindings();},1500);
   for(const action of ACTIONS){
     const button=document.querySelector<HTMLButtonElement>(`[data-binding="${action}"]`)!;
-    button.textContent=capture===action?'Press a key…':bindings.keys(action).map(keyLabel).join(' / ');
+    const keys=bindings.keys(action).map(keyLabel).join(' / ');
+    button.textContent=capture===action?(feedback||'Press a key…'):keys;
+    button.setAttribute('aria-label',`${button.dataset.label}, ${keys}${capture===action?', press a key or Escape to cancel':''}`);
     button.setAttribute('aria-pressed',String(capture===action));
   }
 }
@@ -89,7 +105,7 @@ function render(){
 }
 function dispatch(event:AppEvent){
   const previous=state,next=transition(state,event);if(next===previous)return;
-  if(capture){capture=undefined;renderBindings();element('binding-status').textContent='';}
+  if(capture){capture=undefined;renderBindings();}
   if(event==='settings'||event==='about'){pendingDrive=false;game?.clearInput();}
   state=next;render();
   if(state.endsWith('-settings'))element('settings-back').focus({preventScroll:true});
@@ -119,7 +135,7 @@ function prepareWorld(){
       game=new Game(canvas,updateSpeed,fail,bindings,seconds=>{
         element('recovery-status').textContent=seconds>0?`Returning to road in ${seconds}…`:'';
       },toggleLights,metres=>distance.add(metres),text=>{element('transmission-status').textContent=text;});
-      game.setHandling(handling);game.setTransmission(transmission);
+      game.setPaint(paint);game.setHandling(handling);game.setTransmission(transmission);
       game.setClimate(climate);game.setLights(lightsOn);game.setGraphics(graphics);
       await game.initialize(value=>{if(attempt===loadAttempt){progress=value;if(pendingDrive){play.textContent=`- Loading ${value}% -`;play.setAttribute('aria-label',`Loading ${value}%`);}}});
       if(attempt!==loadAttempt)return;worldReady=true;render();
@@ -147,7 +163,7 @@ landing.addEventListener('keydown',event=>{
   if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
   if(event.key!=='ArrowUp'&&event.key!=='ArrowDown')return;
   const active=event.target;
-  if(!(active instanceof HTMLButtonElement)||!active.matches('.menu-action:focus-visible'))return;
+  if(!(active instanceof HTMLButtonElement)||active!==document.activeElement||!active.matches('.menu-action'))return;
   const choices=[...landing.querySelectorAll<HTMLButtonElement>('.menu-action:enabled')];
   const step=event.key==='ArrowDown'?1:-1;
   event.preventDefault();
@@ -163,9 +179,14 @@ for(const button of document.querySelectorAll<HTMLButtonElement>('[data-graphics
  Object.assign(graphics,key?validateGraphics({[key]:value},graphics):preset(value as Detail));
  game?.setGraphics(graphics);savePreferences();showGraphics();
 });
+function labelSlider(control:HTMLInputElement,description?:string){
+  const value=`${control.value}%${description?', '+description:''}`;
+  control.setAttribute('aria-label',`${control.labels![0].textContent}, ${value}`);
+  control.setAttribute('aria-valuetext',value);
+}
 for(const key of ['master','engine','environment'] as const){
   const control=element<HTMLInputElement>(key);
-  const update=()=>{control.style.setProperty('--range-fill',`${control.value}%`);element(`${key}-value`).textContent=`${control.value}%`;volumes[key]=Number(control.value)/100;sessionAudio?.setVolumes(volumes);};
+  const update=()=>{labelSlider(control);control.style.setProperty('--range-fill',`${control.value}%`);element(`${key}-value`).textContent=`${control.value}%`;volumes[key]=Number(control.value)/100;sessionAudio?.setVolumes(volumes);};
   control.value=String(Math.round(volumes[key]*100));control.addEventListener('input',()=>{update();savePreferences();});update();
 }
 function renderHandling(){
@@ -173,7 +194,7 @@ function renderHandling(){
   const control=element<HTMLInputElement>(`handling-${key}`),value=handling[key];
   const text=key==='balance'?(value===0?'Balanced':value<0?'Understeer':'Oversteer'):(value===0?'Normal':value<0?'Low':'High');
   control.value=String(Math.round(value*100));element(`handling-${key}-value`).textContent=text;
-  control.setAttribute('aria-valuetext',text);control.style.setProperty('--range-fill',`${(value+1)*50}%`);
+  labelSlider(control,text);control.style.setProperty('--range-fill',`${(value+1)*50}%`);
  }
 }
 for(const key of ['balance','grip'] as const){
@@ -205,22 +226,21 @@ document.addEventListener('fullscreenchange',()=>fullscreenOptions.forEach(butto
 for(const button of document.querySelectorAll<HTMLButtonElement>('[data-binding]')){
   button.addEventListener('click',()=>{
     capture=button.dataset.binding as DriveAction;game?.clearInput();renderBindings();
-    element('binding-status').textContent='';
   });
 }
-element('reset-controls').addEventListener('click',()=>{capture=undefined;bindings.reset();game?.clearInput();renderBindings();savePreferences();element('binding-status').textContent='';});
+element('reset-controls').addEventListener('click',()=>{capture=undefined;bindings.reset();game?.clearInput();renderBindings();savePreferences();});
 window.addEventListener('keydown',event=>{
   if(capture){
     event.preventDefault();event.stopImmediatePropagation();if(event.repeat)return;
-    if(event.code==='Escape'){capture=undefined;renderBindings();element('binding-status').textContent='';return;}
-    const result=event.altKey||event.ctrlKey||event.metaKey?'unsupported':bindings.assign(capture,event.code);
-    if(result==='assigned'){capture=undefined;game?.clearInput();renderBindings();savePreferences();element('binding-status').textContent='';}
-    else element('binding-status').textContent=result==='duplicate'?'That key is assigned to another control. Choose another key, or Esc to cancel.':'That key is unavailable. Use a letter, number, arrow or Space; Esc cancels.';
+    if(event.code==='Escape'){capture=undefined;renderBindings();return;}
+    const result=event.altKey||event.ctrlKey||event.metaKey?'unsupported':bindings.assign(capture,event.code||event.key);
+    if(result==='assigned'){capture=undefined;game?.clearInput();renderBindings();savePreferences();}
+    else renderBindings(bindingErrorText(result));
     return;
   }
   if(event.code==='Escape'){event.preventDefault();if(!event.repeat&&!document.hidden)dispatch('escape');}
 },true);
-window.addEventListener('blur',()=>{game?.clearInput();if(capture){capture=undefined;renderBindings();element('binding-status').textContent='';}dispatch('blur');});
+window.addEventListener('blur',()=>{game?.clearInput();if(capture){capture=undefined;renderBindings();}dispatch('blur');});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)dispatch('blur');});
 window.addEventListener('pagehide',event=>{
   distance.flush();

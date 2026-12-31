@@ -4,8 +4,8 @@
     {
       "id": "audio/night-crickets.mp3",
       "file": "audio/night-crickets.mp3",
-      "sha256": "ba608282ea7625887598075d6a8d70e475a3ae13f133b4757e9a587ee42c10f6",
-      "bytes": 400762,
+      "sha256": "4e4504d3b84a3b84cd064cf28abf68379039dae8c2dc1ef4cac458141982a436",
+      "bytes": 641148,
       "mime": "audio/mpeg",
       "license": "CC0-1.0"
     },
@@ -100,8 +100,8 @@
     {
       "id": "models/midmile-vehicle.bin",
       "file": "models/midmile-vehicle.bin",
-      "sha256": "dac83ae0cf0c9ae50df2d35a3315c1466136a3b49aec63fad958645c570d6509",
-      "bytes": 3198504,
+      "sha256": "ebc14d9dc4fc56db2c522d2e320a1b3a4da52575ae4e6d4a2eee39b8a8e2bb5b",
+      "bytes": 3221280,
       "mime": "application/octet-stream",
       "license": "CGTrader-Royalty-Free-No-AI"
     },
@@ -116,16 +116,16 @@
     {
       "id": "audio/rain.mp3",
       "file": "audio/rain.mp3",
-      "sha256": "07ca1ff49ccf5bf65763c1f7194127fe28a0f5ba32be65a78026e9a8b721ac0f",
-      "bytes": 642820,
+      "sha256": "97c5b255de237cd7f0b8266c80d7c2a5e55dbd91e27466525727ec70b4fc8482",
+      "bytes": 964230,
       "mime": "audio/mpeg",
       "license": "CC0-1.0"
     },
     {
       "id": "audio/thunder.mp3",
       "file": "audio/thunder.mp3",
-      "sha256": "a65f984d3fdb1b443f7739b22c5c482a792cef597844ef0e268ed4bdbbc57f31",
-      "bytes": 360803,
+      "sha256": "186208652f74fa0e655c6b842e2eeb2b075f8a77dd7fd0f3166c13c1b63dad87",
+      "bytes": 601338,
       "mime": "audio/mpeg",
       "license": "CC0-1.0"
     }

@@ -2,6 +2,16 @@ import * as THREE from 'three';
 import {detailIndex,type Detail} from './graphics';
 import {CLOUD_BANK} from './cloud-bank';
 import type { WorldUniforms } from './world-materials';
+import type { Conditions } from './climate';
+
+// Refresh only on changes of air mass. Hysteresis keeps a slow Auto front
+// near a boundary from repeatedly baking the same two panoramas.
+export type EnvironmentWeather='Clear'|'Mist'|'Rain'|'Thunderstorm';
+export function environmentWeather({rain,mist,storm}:Conditions,previous?:EnvironmentWeather):EnvironmentWeather{
+  if(storm>(previous==='Thunderstorm'?.33:.54))return 'Thunderstorm';
+  if(rain>(previous==='Rain'?.23:.39))return 'Rain';
+  return mist>(previous==='Mist'?.30:.46)?'Mist':'Clear';
+}
 
 /** One background draw: short cloud column, moon and sparse stars. */
 export class Atmosphere {
@@ -21,11 +31,13 @@ export class Atmosphere {
       void main(){
         vec3 d=normalize(direction); float altitude=max(0.0,d.y);
         vec3 sky=mix(vec3(.012,.018,.031),vec3(.0015,.003,.008),pow(altitude,.45));
-        vec3 moonDirection=sun; float alignment=dot(d,moonDirection);
-        float halo=pow(max(0.0,alignment),86.0)*.12;
+        vec3 moonDirection=sun; float alignment=clamp(dot(d,moonDirection),-1.,1.);
+        float halo=0.;
+        if(daylight<.5){
+        halo=pow(max(0.0,alignment),86.0)*.076+pow(max(0.,alignment),780.)*.15;
         // Integrate the limb over the projected pixel, even at low resolution.
         vec3 moonRight=normalize(cross(moonDirection,vec3(0,1,0))), moonUp=cross(moonRight,moonDirection);
-        vec2 disk=vec2(dot(d,moonRight),dot(d,moonUp))/.026;
+        vec2 disk=vec2(dot(d,moonRight),dot(d,moonUp))/.016;
         float radiusMoon=length(disk),pixel=max(.002,fwidth(radiusMoon)*.62);
         // Veil the disc with the same rain front that attenuates moonlight.
         // The cloud layer below composites over the halo as well as the limb.
@@ -53,26 +65,50 @@ export class Atmosphere {
         float starEnergy=min(1.0,radius*radius/max(.001,footprint*footprint));
         sky+=mix(vec3(2.4,2.8,3.4),vec3(4.0,3.8,3.3),magnitude)*star*starEnergy
           *(.18+.82*magnitude*magnitude)*smoothstep(.08,.45,altitude)*(1.0-pow(max(0.0,alignment),45.0)*.9);
+        }
         float storm=clamp((wind-1.)/.6,0.,1.);
         vec2 drift=vec2(rtTime*.002,rtTime*.001);
         vec2 viewPlane=d.xz/(altitude+.19)*2.1;
         vec2 plane=viewPlane-drift;
-        vec2 warp=vec2(fbm(plane*.8+17.),fbm(plane*.8-9.))-.5;
-        vec2 base=plane+warp*1.08;
-        float body=fbm(base),fine=fbm(plane*3.5+warp*2.);
-        float mass=body*.71+fine*.24+noise(plane*31.+warp*4.)*.05;
+        vec2 warp=vec2(0.);
+        vec2 base=plane;
+        float fine,mass,shelter;
+        if(detail<.5){
+          // Two broad scales, one fine octave and a sun-facing sample.
+          // No domain warp or multi-layer integration on Low.
+          float body=noise(plane);
+          fine=noise(plane*4.1);
+          mass=.54*body+.29*noise(plane*2.03)+.17*fine;
+          shelter=.65*noise(plane+sun.xz*.23)+.35*body;
+        }else{
+          warp=vec2(fbm(plane*.8+17.),fbm(plane*.8-9.))-.5;
+          base=plane+warp*1.08;
+          fine=fbm(plane*3.5+warp*2.);
+          mass=fbm(base)*.71+fine*.24+noise(plane*31.+warp*4.)*.05;
+          shelter=fbm(base+sun.xz*.23);
+        }
         float threshold=.555-.085*haze-.14*storm;
+        float billow=0.,veil=0.;
+        if(detail>1.5){
+          // Erode the edge of the lower deck with progressively smaller
+          // lobes. The high, sheared veil moves on a separate wind layer.
+          vec2 field=plane*12.+warp*2.6;
+          billow=fbm(field+fine*2.)-.5;
+          mass+=billow*.24;
+          vec2 cirrus=mat2(1.7,-.53,.35,6.8)*(viewPlane-drift*1.65);
+          veil=smoothstep(.48,.81,fbm(cirrus+warp*2.3))*.18
+               *smoothstep(.05,.36,altitude)*(1.-storm);
+        }
         if(detail>2.5){
           float bank=rtCloudDensity(cameraPosition,d,rtTime);
           threshold+=(.5-bank)*.26*(1.-storm)*smoothstep(.055,.14,altitude);
         }
         float cloudDepth=smoothstep(threshold-.035,threshold+.09,mass);
-        float shelter=fbm(base+sun.xz*.23);
         // Three optical samples on High. Perspective separates the upper
         // surfaces from the base, with solar extinction towards the core.
         if(detail>1.5){
-          float top=fbm(base+viewPlane*.026+warp*.18);
-          float middle=fbm(base+viewPlane*.012-warp*.1);
+          float top=fbm(base+viewPlane*.026+warp*.18)+.09*billow;
+          float middle=fbm(base+viewPlane*.012-warp*.1)+.16*billow;
           float column=cloudDepth+.75*smoothstep(threshold,threshold+.12,middle)
                                   +.48*smoothstep(threshold+.02,threshold+.12,top);
           cloudDepth=1.-exp(-1.8*column);
@@ -93,17 +129,27 @@ export class Atmosphere {
         float mu=max(alignment,0.0);
         float air=exp(-altitude*mix(7.,9.,golden));
         vec3 horizon=mix(vec3(.026,.046,.089),mix(vec3(.75,.91,1.15),vec3(1.22,.65,.39),golden),daylight);
+        float depth=smoothstep(.42,.71,.52*mass+.48*shelter-.12*billow);
+        if(daylight>.5){
         vec3 zenith=mix(vec3(.042,.20,.57),vec3(.046,.095,.23),golden);
         vec3 solar=mix(vec3(1.,.95,.81),vec3(1.,.52,.16),golden);
-        vec3 day=mix(zenith,horizon,air*.88);
-        day+=solar*(.22*pow(mu,8.)+.64*pow(mu,110.)+3.8*pow(mu,1300.)+12.*smoothstep(.99989,.99995,mu));
-        sky=mix(sky+horizon*air*.52,day,daylight);
-        float depth=smoothstep(.42,.71,.52*mass+.48*shelter);
+        // Single-scatter phase functions. Rayleigh scatters both ways,
+        // aerosols favour the sunward lobe (Henyey-Greenstein, g=.79).
+        const float g=.79;
+        float rayleigh=.75*(1.+alignment*alignment);
+        float mie=(1.-g*g)*pow(1.+g*g-2.*g*alignment,-1.5);
+        sky=mix(zenith*(.43+.57*rayleigh),horizon,air*.88);
+        sky=mix(sky,mix(horizon,solar,.54),veil);
+        sky+=solar*(.023*mie+3.8*pow(mu,1300.)+12.*smoothstep(.99989,.99995,mu));
         vec3 shade=mix(vec3(.26,.34,.49),vec3(.11,.11,.17),golden);
         vec3 lit=mix(vec3(1.52,1.57,1.63),vec3(.64,.32,.21),golden);
-        vec3 dayCloud=mix(lit,shade,depth);
-        dayCloud+=solar*(rim*(.87+.68*golden)+1.25*pow(mu,16.)*(1.-depth));
-        cloudColor=mix(cloudColor+vec3(.085,.105,.14)*rim*pow(mu,5.),dayCloud,daylight);
+        float lining=cloudDepth*(1.-cloudDepth)*4.*(1.-storm);
+        cloudColor=mix(lit,shade,depth)*(1.-.17*depth*cloudDepth+.28*billow);
+        cloudColor+=solar*(rim*(.87+.68*golden)+1.25*pow(mu,16.)*(1.-depth)+lining*(.13+.033*mie));
+        }else{
+          sky+=horizon*(air*.52+veil*.32);
+          cloudColor+=vec3(.085,.105,.14)*rim*pow(mu,5.);
+        }
         vec3 rainSky=mix(vec3(.008,.012,.019),vec3(.22,.27,.34)*(1.-.53*golden),daylight);
         cloudColor=mix(cloudColor,rainSky*(1.27-.68*depth),storm*.91);
         horizon=mix(horizon,rainSky*1.3,storm);
@@ -135,19 +181,21 @@ export class Atmosphere {
     this.mesh = new THREE.Mesh(this.geometry, this.material); this.mesh.frustumCulled = false; this.mesh.renderOrder = 1000; scene.add(this.mesh);
   }
   setDetail(detail: Detail) { this.material.uniforms.detail.value = detailIndex(detail); }
-  environment(renderer:THREE.WebGLRenderer) {
+  environment(renderer:THREE.WebGLRenderer,weather:EnvironmentWeather) {
     const parent=this.mesh.parent,scene=new THREE.Scene(),generator=new THREE.PMREMGenerator(renderer);
-    // This map is cached per time of day. Bake a fixed sky so the weather
-    // at selection time cannot persist after a front passes. Live haze
-    // controls environment intensity and the visible sky independently.
-    const {haze,wind,rtTime,detail}=this.material.uniforms;
-    const live=[haze.value,wind.value,rtTime.value,detail.value];
+    // Use a canonical still frame for each sky. Never capture a transient
+    // lightning flash or the moving world in the specular environment.
+    const {haze,wind,rtTime,detail,discharge}=this.material.uniforms;
+    const live=[haze.value,wind.value,rtTime.value,detail.value,discharge.value];
     scene.add(this.mesh);
     try{
-      haze.value=0;wind.value=1;rtTime.value=0;detail.value=1;
+      haze.value=weather==='Clear'?0:weather==='Mist'?.74:.78;
+      wind.value=weather==='Thunderstorm'?1.6:weather==='Rain'?1.47:1;
+      discharge.value=new THREE.Vector3(Number(weather==='Thunderstorm'),0,0);
+      rtTime.value=0;detail.value=1;
       return generator.fromScene(scene,.015,.1,10,{size:128});
     }finally{
-      [haze.value,wind.value,rtTime.value,detail.value]=live;
+      [haze.value,wind.value,rtTime.value,detail.value,discharge.value]=live;
       if(parent)parent.add(this.mesh);
       generator.dispose();
     }

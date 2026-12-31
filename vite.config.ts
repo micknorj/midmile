@@ -19,7 +19,7 @@ export default defineConfig(({ mode,command,isPreview }) => {
   publicDir:false,
   base: command==='build'||isPreview?pagesBase:'/',
   plugins: [publicAssetPlugin(command==='build',process.env.VITE_ASSET_BASE_URL??env.VITE_ASSET_BASE_URL??'',pagesBase),reloadAudio()],
-  server: { hmr: mode === 'test' ? false : undefined, fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.local/**','**/.private/**'] } },
+  server: { hmr: mode === 'test' ? false : undefined, watch: mode === 'test' ? null : undefined, fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.local/**','**/.private/**'] } },
   build: { target: 'es2022', outDir:'dist/frontend',emptyOutDir:true },
  };
 });

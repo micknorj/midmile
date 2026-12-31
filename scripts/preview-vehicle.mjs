@@ -6,7 +6,7 @@ import {createServer} from 'vite';
 import {VEHICLE_ASSET,VEHICLE_SHA256} from '../src/frontend/vehicle/package.ts';
 import {encodeVehicle} from './vehicle-resource.mjs';
 
-const path=resolve('.private/vehicle-preview.glb');
+const path=resolve('.local/vehicle-review/vehicle-preview.glb');
 if(await realpath(path)!==path)throw Error('Preview must be a regular local file');
 const source=await readFile(path);
 const digest=createHash('sha256').update(source).digest('hex');

@@ -99,9 +99,9 @@ try{
       await writeFile('test-results/librewolf-forest-high.png',Buffer.from(frame.value??frame,'base64'));
     }
   }
-  await send('WebDriver:PerformActions',{actions:[{type:'key',id:'lights',actions:[{type:'keyDown',value:'l'},{type:'keyUp',value:'l'}]}]});await delay(350);
+  await send('WebDriver:PerformActions',{actions:[{type:'key',id:'lights',actions:[{type:'keyDown',value:'c'},{type:'keyUp',value:'c'}]}]});await delay(350);
   const lightsOff=await evaluate(`const v=__midmile.snapshot().vehicle;return {on:v.lightsOn,tail:v.tailEmission,rear:v.rearIntensity,lamps:v.headlights,error:document.getElementById('game').getContext('webgl2').getError()};`);
-  await send('WebDriver:PerformActions',{actions:[{type:'key',id:'lights',actions:[{type:'keyDown',value:'l'},{type:'keyUp',value:'l'}]}]});await delay(350);
+  await send('WebDriver:PerformActions',{actions:[{type:'key',id:'lights',actions:[{type:'keyDown',value:'c'},{type:'keyUp',value:'c'}]}]});await delay(350);
   const lightsOn=await evaluate(`const v=__midmile.snapshot().vehicle;return {on:v.lightsOn,tail:v.tailEmission,lamps:v.headlights,error:document.getElementById('game').getContext('webgl2').getError()};`);
   if(lightsOff.on||lightsOff.tail||lightsOff.rear||lightsOff.error||lightsOff.lamps.some(l=>l.visible||l.shadow||l.intensity)||!lightsOn.on||!lightsOn.tail||lightsOn.error||lightsOn.lamps.some(l=>!l.visible||!l.shadow||!l.intensity))throw Error('Native lamp toggle failed.');
   const activation=await evaluate(`window.__qaAnalyser=__qaAudio.createAnalyser();__qaMaster.connect(__qaAnalyser);
@@ -114,10 +114,10 @@ try{
   const moving=await evaluate(`return __midmile.snapshot().audio.engineActivated;`),movingLevel=await level();
   await click('#pause');await click('#landing-settings');await click('[data-transmission="Manual"]');await click('#settings-back');await click('#play');
   const key=async value=>send('WebDriver:PerformActions',{actions:[{type:'key',id:'transmission',actions:[{type:'keyDown',value},{type:'keyUp',value}]}]});
-  await key('t');await key('q');const manualUp=await evaluate(`return __midmile.snapshot().drivetrain;`);await delay(400);await key('e');
+  await key('f');await key('q');const manualUp=await evaluate(`return __midmile.snapshot().drivetrain;`);await delay(400);await key('e');
   const manualDown=await evaluate(`return __midmile.snapshot().drivetrain;`);await key('r');const selectedReverse=await evaluate(`return {drive:__midmile.snapshot().drivetrain,speed:__midmile.snapshot().speed};`);
   if(manualUp.mode!=='Manual'||manualUp.gear!==2||manualDown.gear!==1||selectedReverse.drive.direction!=='Reverse'||Math.abs(selectedReverse.speed)>.1)throw Error('Native manual/direction selection failed.');
-  await key('t');const transmission={manualUp,manualDown,selectedReverse};
+  await key('f');const transmission={manualUp,manualDown,selectedReverse};
   await evaluate(`window.dispatchEvent(new Event('blur'));return true;`);
   // AudioContext suspension is asynchronous; RFP rounds timer scheduling.
   for(let attempt=0;attempt<40;attempt++){if(await evaluate(`return __midmile.snapshot().audio.state;`)==='suspended')break;await delay(50);}

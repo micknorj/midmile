@@ -1,4 +1,4 @@
-import { deckAt, bridgeAt, roadAt, roadSurface, riverAt, riverChannelAt, ROAD_STEP, BRIDGE_HALF_WIDTH, roadShoulderWidth,tunnelAt,landscapeHeight } from './road';
+import { deckAt, bridgeAt, roadAt, roadSurface, riverAt, riverChannelAt, ROAD_STEP, ROAD_HALF_WIDTH, BRIDGE_HALF_WIDTH, roadShoulderWidth,tunnelAt,landscapeHeight } from './road';
 import { terrainMeshHeight } from './terrain-grid';
 
 /** Exact exterior roof quad split; the hollow floor remains a separate surface. */
@@ -9,24 +9,60 @@ export function tunnelRoofHeight(x:number,z:number,seed:number){
  if(x<=diagonal){const beta=(x-left)/14;return al*(1-t-beta)+bl*t+ar*beta;}
  const gamma=(right-x)/14;return ar*(1-t)+bl*gamma+br*(t-gamma);
 }
+type Station = ReturnType<typeof roadAt>;
+
+export function shoulderWidthAt(z:number,seed:number,side:number) {
+  return tunnelAt(z,seed) ? 5.4 : deckAt(z,seed) ? BRIDGE_HALF_WIDTH : roadShoulderWidth(z,seed,side);
+}
+
+/** Shared visible vertices. Only the hidden foundation sits below the asphalt edge. */
+export function crossSectionHeight(p:Station,offset:number,seed:number) {
+  const distance=Math.abs(offset),level=p.y+offset*p.bank-.018*distance;
+  if(distance<=ROAD_HALF_WIDTH)return level;
+  const side=Math.sign(offset),width=shoulderWidthAt(p.z,seed,side);
+  const fraction=Math.min(1,(distance-ROAD_HALF_WIDTH)/(width-ROAD_HALF_WIDTH));
+  const lip=p.y+side*width*p.bank-.018*width;
+  const outer=tunnelAt(p.z,seed)||deckAt(p.z,seed) ? lip-.025 : terrainMeshHeight(p.x+side*width,p.z,seed);
+  return level+(outer-lip)*fraction;
+}
+
+// Evaluate the same diagonal as generateChunk's a,c,b and b,c,d triangles.
+// Even on the asphalt, interpolating bank and offset separately can disagree
+// with the planar triangles on a bend with changing superelevation.
+function stripHeight(a:Station,b:Station,t:number,offset:number,seed:number,leftA:number,rightA:number,leftB:number,rightB:number) {
+  const left=leftA+(leftB-leftA)*t,right=rightA+(rightB-rightA)*t;
+  const highA=crossSectionHeight(a,rightA,seed),lowB=crossSectionHeight(b,leftB,seed);
+  if(offset<=rightA+(leftB-rightA)*t){
+    const beta=(offset-left)/(rightA-leftA);
+    return crossSectionHeight(a,leftA,seed)*(1-t-beta)+lowB*t+highA*beta;
+  }
+  const gamma=(right-offset)/(rightB-leftB);
+  return highA*(1-t)+lowB*gamma+crossSectionHeight(b,rightB,seed)*(t-gamma);
+}
+
 export function surfaceHeight(x: number, z: number, seed: number,body?:{x:number;y:number;z:number}) {
-  const p = roadSurface(z, seed), lateral = x - p.x;
-  const level=p.y+lateral*p.bank-.018*Math.abs(lateral),distance=Math.abs(lateral);
+  const start=Math.floor(z/ROAD_STEP)*ROAD_STEP,t=(z-start)/ROAD_STEP;
+  const a=roadAt(start,seed),b=roadAt(start+ROAD_STEP,seed);
+  const lateral=x-(a.x+(b.x-a.x)*t),distance=Math.abs(lateral);
   // Select an actual contact layer. Below a deck, its river bed is ground;
   // above a bore, the original mountain roof supports the vehicle.
   if(body){
+    const level=a.y+(b.y-a.y)*t+lateral*(a.bank+(b.bank-a.bank)*t)-.018*distance;
     if(body.y<level-.3&&bridgeAt(z,seed).active&&distance<=BRIDGE_HALF_WIDTH)return terrainMeshHeight(x,z,seed);
     if(body.y>level+5&&distance<=7&&tunnelAt(z,seed)){const roof=tunnelRoofHeight(body.x,body.z,seed);if(body.y>=roof-.3)return tunnelRoofHeight(x,z,seed);}
   }
-  if(distance<=3.4)return level;
-  if(deckAt(z,seed)&&distance<=BRIDGE_HALF_WIDTH)return level-.025;
-  const start=Math.floor(z/ROAD_STEP)*ROAD_STEP,t=(z-start)/ROAD_STEP;
-  const a=roadAt(start,seed),b=roadAt(start+ROAD_STEP,seed),side=Math.sign(lateral);
-  const wa=deckAt(start,seed)?BRIDGE_HALF_WIDTH:roadShoulderWidth(start,seed,side),wb=deckAt(start+ROAD_STEP,seed)?BRIDGE_HALF_WIDTH:roadShoulderWidth(start+ROAD_STEP,seed,side),width=wa+(wb-wa)*t;
-  if(distance>=width)return terrainMeshHeight(x,z,seed);
-  const outerA=deckAt(start,seed)?a.y+side*wa*a.bank-.018*wa-.025:terrainMeshHeight(a.x+side*wa,start,seed);
-  const outerB=deckAt(start+ROAD_STEP,seed)?b.y+side*wb*b.bank-.018*wb-.025:terrainMeshHeight(b.x+side*wb,start+ROAD_STEP,seed);
-  return (level-.025)*(1-(distance-3.4)/(width-3.4))+(outerA+(outerB-outerA)*t)*(distance-3.4)/(width-3.4);
+  const edge=ROAD_HALF_WIDTH;
+  if(distance<=edge)return lateral<0 ? stripHeight(a,b,t,lateral,seed,-edge,0,-edge,0)
+    : stripHeight(a,b,t,lateral,seed,0,edge,0,edge);
+  // A mesh edge stored in Float32 can round just beyond its road offset.
+  // Keep the exact outer vertex on the visible slab, including a tunnel's
+  // 5.4 m edge where the terrain underneath is 35 mm lower.
+  const edgeTolerance=.00005;
+  if(distance>5.4+edgeTolerance)return terrainMeshHeight(x,z,seed);
+  const side=Math.sign(lateral),wa=shoulderWidthAt(start,seed,side),wb=shoulderWidthAt(start+ROAD_STEP,seed,side);
+  if(distance>wa+(wb-wa)*t+edgeTolerance)return terrainMeshHeight(x,z,seed);
+  return lateral<0 ? stripHeight(a,b,t,lateral,seed,-wa,-edge,-wb,-edge)
+    : stripHeight(a,b,t,lateral,seed,edge,wa,edge,wb);
 }
 export function waterDepth(x: number, z: number, seed: number, bodyY = -Infinity) {
   const water = riverAt(z, seed);

@@ -9,10 +9,20 @@
     "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
     "verified": "2026-10-13",
     "sourceSha256": "8ae77b161d9e530739f31f4885941e6bdfff218060d530314b59383cbce0bdfa",
-    "runtimeSha256": "ba608282ea7625887598075d6a8d70e475a3ae13f133b4757e9a587ee42c10f6",
-    "processing": "50\u201390 s excerpt; mono 44.1 kHz MP3 at 80 kbit/s; 80 ms endpoint fades; metadata removed",
+    "runtimeSha256": "4e4504d3b84a3b84cd064cf28abf68379039dae8c2dc1ef4cac458141982a436",
+    "processing": "40 s excerpt. Roll off background rumble and soften chirp peaks. Equal-power wrap in the player skips padding and fades.",
     "location": "Epalinges, Vaud, Switzerland",
-    "runtimeBytes": 400762
+    "runtimeBytes": 641148,
+    "recipe": {
+      "tool": "FFmpeg N-92722-gf22fcd4483",
+      "inputOrder": [
+        "8ae77b161d9e530739f31f4885941e6bdfff218060d530314b59383cbce0bdfa"
+      ],
+      "filter_complex": "[0:a]atrim=start=50:duration=40,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=mono,highpass=f=490,equalizer=f=4550:t=q:w=1.4:g=-2.5,highshelf=f=8100:g=-3.5,volume=12dB,afade=t=in:d=0.04,afade=t=out:st=39.96:d=0.04[a0];[a0]concat=n=1:v=0:a=1[out]",
+      "outputOptions": "-map [out] -map_metadata -1 -c:a libmp3lame -b:a 128k -ar 44100 -id3v2_version 0 -write_id3v1 0",
+      "rmsDbFS": -26.9,
+      "peakDbFS": -9
+    }
   },
   {
     "file": "midmile-engine.bin",
@@ -59,9 +69,20 @@
     "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
     "verified": "2026-12-17",
     "sourceSha256": "e68f3e1c77493cf43bec84cebff5043bff6be9ce16d59b24caa988cd460aa75b",
-    "runtimeSha256": "07ca1ff49ccf5bf65763c1f7194127fe28a0f5ba32be65a78026e9a8b721ac0f",
-    "processing": "3.ogg 5–28.8 s and 1.ogg 2–18.3 s from the OGG archive. Reduced stereo width and upper treble, high-pass at 115 Hz, levelled and soft limited. Stereo 44.1 kHz MP3 at 128 kbit/s without metadata. Independent equal-power overlaps at playback.",
-    "runtimeBytes": 642820
+    "runtimeSha256": "97c5b255de237cd7f0b8266c80d7c2a5e55dbd91e27466525727ec70b4fc8482",
+    "processing": "Two stereo takes from the verified OGG archive. Narrow the image, reduce rumble and soften bright droplets. Independent equal-power loops in the player.",
+    "runtimeBytes": 964230,
+    "recipe": {
+      "tool": "FFmpeg N-92722-gf22fcd4483",
+      "inputOrder": [
+        "3.ogg",
+        "1.ogg"
+      ],
+      "filter_complex": "[0:a]atrim=start=5:duration=23.8,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,pan=stereo|c0=0.8*c0+0.2*c1|c1=0.8*c1+0.2*c0,highpass=f=125,equalizer=f=3450:t=q:w=1.25:g=-2,highshelf=f=7200:g=-4,volume=7.2dB[a0];[1:a]atrim=start=2:duration=16.3,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,pan=stereo|c0=0.8*c0+0.2*c1|c1=0.8*c1+0.2*c0,highpass=f=125,equalizer=f=3450:t=q:w=1.25:g=-2,highshelf=f=7200:g=-4,volume=4.5dB[a1];[a0][a1]concat=n=2:v=0:a=1[out]",
+      "outputOptions": "-map [out] -map_metadata -1 -c:a libmp3lame -b:a 192k -ar 44100 -id3v2_version 0 -write_id3v1 0",
+      "rmsDbFS": -21.8,
+      "peakDbFS": -3.5
+    }
   },
   {
     "file": "thunder.mp3",
@@ -76,7 +97,9 @@
         "source": "https://freesound.org/people/seth-m/sounds/458015/",
         "download": "https://cdn.freesound.org/previews/458/458015_3366749-hq.mp3",
         "sourceSha256": "a3641e7c7a00edf79658c60de035fb845f8d81c104543382e8f91bdc7cb23fc3",
-        "startSeconds": [0.685]
+        "startSeconds": [
+          0.685
+        ]
       },
       {
         "title": "Distant Thunder 4",
@@ -84,7 +107,9 @@
         "source": "https://freesound.org/people/Fission9/sounds/581125/",
         "download": "https://cdn.freesound.org/previews/581/581125_9395330-hq.mp3",
         "sourceSha256": "b9df1ba92664cc955df66e52ac88cfa59035be0405ca4dc82b44c51cf1727096",
-        "startSeconds": [4.44]
+        "startSeconds": [
+          4.44
+        ]
       },
       {
         "title": "Loud Thunder sounds.",
@@ -92,11 +117,27 @@
         "source": "https://freesound.org/people/Rvgerxini/sounds/620529/",
         "download": "https://cdn.freesound.org/previews/620/620529_9453283-hq.mp3",
         "sourceSha256": "8d3bd8467ec5424f2b4124e755ec2cbdb891f767bd2dd0267ef4c9d000042d0f",
-        "startSeconds": [35.59, 65.84]
+        "startSeconds": [
+          35.59,
+          65.84
+        ]
       }
     ],
-    "runtimeSha256": "a65f984d3fdb1b443f7739b22c5c482a792cef597844ef0e268ed4bdbbc57f31",
-    "processing": "Seven seconds per excerpt with 200 ms leading and 300 ms trailing silence. Filtered at 37 Hz and 6.3 kHz, levelled and soft limited, with 4 ms attack and 1.1 s tail fade. Mono 44.1 kHz MP3 at 96 kbit/s without metadata.",
-    "runtimeBytes": 360803
+    "runtimeSha256": "186208652f74fa0e655c6b842e2eeb2b075f8a77dd7fd0f3166c13c1b63dad87",
+    "processing": "Four mono rolls with headroom for attacks and gently tapered tails. Each 7 s roll includes an additional 200 ms lead and 300 ms guard.",
+    "runtimeBytes": 601338,
+    "recipe": {
+      "tool": "FFmpeg N-92722-gf22fcd4483",
+      "inputOrder": [
+        "a3641e7c7a00edf79658c60de035fb845f8d81c104543382e8f91bdc7cb23fc3",
+        "b9df1ba92664cc955df66e52ac88cfa59035be0405ca4dc82b44c51cf1727096",
+        "8d3bd8467ec5424f2b4124e755ec2cbdb891f767bd2dd0267ef4c9d000042d0f",
+        "8d3bd8467ec5424f2b4124e755ec2cbdb891f767bd2dd0267ef4c9d000042d0f"
+      ],
+      "filter_complex": "[0:a]atrim=start=0.685:duration=7,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=mono,highpass=f=35,lowpass=f=7200,equalizer=f=280:t=q:w=1:g=-1.8,volume=-4.4dB,afade=t=in:d=0.003,afade=t=out:st=5.65:d=1.35:curve=qsin,adelay=200,apad=pad_len=13230[a0];[1:a]atrim=start=4.44:duration=7,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=mono,highpass=f=35,lowpass=f=7200,equalizer=f=280:t=q:w=1:g=-1.8,volume=-0.5dB,afade=t=in:d=0.003,afade=t=out:st=5.65:d=1.35:curve=qsin,adelay=200,apad=pad_len=13230[a1];[2:a]atrim=start=35.59:duration=7,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=mono,highpass=f=35,lowpass=f=7200,equalizer=f=280:t=q:w=1:g=-1.8,volume=-4.5dB,afade=t=in:d=0.003,afade=t=out:st=5.65:d=1.35:curve=qsin,adelay=200,apad=pad_len=13230[a2];[3:a]atrim=start=65.84:duration=7,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=mono,highpass=f=35,lowpass=f=7200,equalizer=f=280:t=q:w=1:g=-1.8,volume=-1.6dB,afade=t=in:d=0.003,afade=t=out:st=5.65:d=1.35:curve=qsin,adelay=200,apad=pad_len=13230[a3];[a0][a1][a2][a3]concat=n=4:v=0:a=1[out]",
+      "outputOptions": "-map [out] -map_metadata -1 -c:a libmp3lame -b:a 160k -ar 44100 -id3v2_version 0 -write_id3v1 0",
+      "rmsDbFS": -25.7,
+      "peakDbFS": -2.4
+    }
   }
 ]

@@ -127,6 +127,7 @@
   {
     "id": "grass_path_2",
     "page": "https://polyhaven.com/a/grass_path_2",
+    "usage": "Ground albedo and packed surface detail. Midmile draws its own grass silhouettes at runtime in src/frontend/world/grass.ts and computes the moss, root shade and gravel variations in its shaders. These effects use no additional image files.",
     "authors": {
       "Rob Tuytel": "All"
     },

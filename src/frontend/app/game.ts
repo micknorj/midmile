@@ -5,8 +5,9 @@ import { GameView } from '../rendering/view';
 import type {Graphics} from '../rendering/graphics';
 import type {TransmissionMode} from '../vehicle/drivetrain';
 import { VehiclePhysics } from '../vehicle/physics';
-import { VehicleVisual } from '../vehicle/model';
+import { VehicleVisual, type Paint } from '../vehicle/model';
 import { WorldStream } from '../world/stream';
+import { TUNNEL_LAMP } from '../world/tunnels';
 import { originFor } from '../world/window';
 import { riverAt,riverChannelAt,tunnelAt,tunnelPlan,tunnelEnclosure,roadAt,REGION_LENGTH } from '../world/road';
 import type { DriveAudio } from '../audio/drive-audio';
@@ -35,7 +36,7 @@ export class Game {
   private viewportFrame=0;private canvasSize?:ResizeObserver;
   private events = new AbortController();
   private previous = { x: 0, y: 0, z: 0, heading: 0, pitch: 0, roll: 0 };
-  private pose = { ...this.previous, speed: 0 };
+  private pose = { ...this.previous, speed: 0, boost: 0, seed: 0, acceleration: 0, offRoad: false, braking: false, lateralSpeed: 0, riseSpeed: 0, horizontalTravel: 1, slip: 0 };
   private audio?:DriveAudio;
   private initialized=false;
   private recovery=new RoadRecovery();
@@ -55,12 +56,13 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, private onSpeed: (forward: number, lateral: number) => void, private onError: (message: string) => void, bindings=new ControlBindings(),private onRecovery:(seconds:number)=>void=()=>{},private onLights:()=>void=()=>{},private onTravel:(metres:number)=>void=()=>{},private onTransmission:(text:string)=>void=()=>{}) {
     const seed = crypto.getRandomValues(new Uint32Array(1))[0];
     this.physics = new VehiclePhysics(seed);
-    this.view = new GameView(canvas);
+    this.view = new GameView(canvas,seed);
+    this.pose.seed=seed;
     let stream: WorldStream | undefined, input: Keyboard | undefined;
     try {
       this.stream = stream = new WorldStream(this.view.scene, seed, this.view.worldUniforms,this.view.renderer);
       this.view.scene.add(this.visual.group);
-      this.input = input = new Keyboard(() => this.running, () => this.recover(), bindings,()=>this.onLights(),change=>this.shift(change),()=>this.toggleDirection());
+      this.input = input = new Keyboard(() => this.running, () => this.recover(), bindings,()=>this.onLights(),change=>this.shift(change),()=>this.toggleDirection(),()=>this.cycleCamera());
       const refresh=()=>this.refreshViewport();
       for(const event of ['resize','focus','pageshow'])window.addEventListener(event,refresh,{signal:this.events.signal});
       document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();},{signal:this.events.signal});
@@ -79,17 +81,28 @@ export class Game {
   }
   async initialize(progress: (value: number) => void) {
     const gl=this.view.renderer.getContext();
+    this.stream.tick(this.physics.z,this.physics.x);
     await this.visual.initialize(value => progress(Math.round(value * 25)), this.events.signal,gl.getParameter(gl.MAX_VARYING_VECTORS),this.view.worldUniforms);
     if (this.disposed) throw new Error('Loading was interrupted. Please retry.');
     this.physics.colliders = this.visual.colliders;this.visual.setLights(this.lightsOn);
     this.applyGraphics();
     await this.stream.initialize();
+    let materials:Promise<unknown>|undefined;
     while (!this.stream.ready) {
       if (this.disposed) throw new Error('Loading was interrupted. Please retry.');
       this.stream.tick(this.physics.z, this.physics.x);
+      if(!materials&&this.stream.progress>0){
+        this.applyGraphics();
+        materials=this.view.prepareMaterials();
+        // Observe a driver rejection immediately. Await it below before
+        // publishing a ready frame or allowing input to reach the car.
+        void materials.catch(()=>{});
+      }
       progress(25 + Math.round(this.stream.progress * 70));
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     }
+    await materials;
+    if(this.disposed)throw new Error('Loading was interrupted. Please retry.');
     this.applyGraphics();this.sync(true);this.stream.updateVisibility(this.physics.z,this.physics.x,this.view.camera,this.visual.group.rotation.y); this.view.render(); progress(100);this.initialized=true;this.stream.suspend();
   }
   attachAudio(audio:DriveAudio){if(this.audio&&this.audio!==audio)this.audio.dispose();this.audio=audio;}
@@ -120,6 +133,7 @@ export class Game {
     if(awaitingRoad&&!this.disposed&&!this.view.renderer.getContext().isContextLost())this.refreshViewport();
   }
   setLights(on:boolean){this.lightsOn=on;this.visual.setLights(on);this.view.worldUniforms.headlights=on;}
+  setPaint(value:Paint){this.visual.setPaint(value);this.menuFrame();}
   setHandling(value:Handling){this.physics.setHandling(value);}
   setTransmission(mode:TransmissionMode){this.physics.drivetrain.setMode(mode);}
   private notice(text:string){this.onTransmission(text);this.transmissionNotice=2;}
@@ -128,6 +142,10 @@ export class Game {
     const drive=this.physics.drivetrain,result=drive.shiftManual(change,this.physics.speed);
     if(result==='automatic')return;
     this.notice(result==='shifted'?`Manual · Gear ${drive.gear}`:result==='overrev'?'Downshift rejected · RPM too high':result==='reverse'?'Reverse · Select Drive to shift':result==='limit'?`Manual · Gear ${drive.gear}`:'Shift in progress');
+  }
+  private cycleCamera(){
+    this.notice(this.view.cycleCamera());
+    this.sync(true);
   }
   private toggleDirection(){
     if(this.physics.submerged)return;
@@ -141,7 +159,10 @@ export class Game {
   setGraphics(graphics:Graphics) {this.pendingGraphics={...graphics};if(this.initialized&&!this.running)this.refreshViewport();}
   private applyGraphics(){
     const graphics=this.pendingGraphics;if(!graphics)return;
-    this.view.setGraphics(graphics);this.stream.setGraphics(graphics);this.visual.setShadowDetail(graphics.shadows==='Low'?512:1024);this.pendingGraphics=undefined;
+    this.view.setGraphics(graphics);
+    this.stream.setGraphics(graphics);
+    this.visual.setShadowDetail(graphics.shadows==='Low'||graphics.shadows==='Medium'?512:1024,graphics.shadows==='Low');
+    this.pendingGraphics=undefined;
   }
   private capture() { for (const key of ['x', 'y', 'z', 'heading', 'pitch', 'roll'] as const) this.previous[key] = this.physics[key]; }
   recover() {
@@ -164,19 +185,28 @@ export class Game {
     if (snap) this.capture();
     for (const key of ['x', 'y', 'z', 'heading', 'pitch', 'roll'] as const) this.pose[key] = this.previous[key] + (this.physics[key] - this.previous[key]) * alpha;
     this.pose.speed = this.physics.speed;
+    this.pose.boost = this.physics.drivetrain.boost;
+    this.pose.acceleration = this.physics.acceleration;
+    this.pose.offRoad = this.physics.offRoad;
+    this.pose.braking = this.physics.braking;
+    this.pose.lateralSpeed = this.physics.lateralSpeed;
+    this.pose.riseSpeed = this.physics.riseSpeed;
+    this.pose.horizontalTravel = this.physics.horizontalTravel;
+    this.pose.slip = this.physics.slip;
     this.visual.group.position.set(this.pose.x - this.origin.x, this.pose.y, this.pose.z - this.origin.z);
     this.visual.group.rotation.set(this.pose.pitch, this.pose.heading, this.pose.roll, 'YXZ');
     this.visual.update(this.physics.speed, this.physics.steer, this.physics.braking, dt, this.physics.wheelTravel,this.physics.wheelAngular,this.physics.wheelSteer);
     this.view.follow(this.pose, this.origin, dt, snap);
     const {rain,climate}=this.view.conditions;
     const outside=1-tunnelEnclosure(this.physics.x,this.physics.z,this.physics.seed,this.physics.y);
-    this.view.rain.update(dt,this.origin.x,this.origin.z,outside,this.pose,this.view.conditions,this.lightsOn,this.physics.seed);
     this.visual.setAmbientLight((climate.time==='Day'?1:climate.time==='Golden Hour'?.79:0)*outside*(1-.22*rain));
+    this.view.rain.update(dt,this.origin.x,this.origin.z,outside,this.pose,this.view.conditions,this.lightsOn,this.physics.seed,
+      this.visual.group.matrix,this.view.worldUniforms.tailGlow.value);
     const tunnel=tunnelPlan(Math.floor(this.physics.z/REGION_LENGTH),this.physics.seed);
     const tunnelKey=`${tunnel?.start}:${this.origin.x}:${this.origin.z}`;
     if(tunnelKey!==this.tunnelLightingKey){
       this.tunnelLightingKey=tunnelKey;
-      this.view.worldUniforms.tunnelPhase.value=tunnel?tunnel.start%35:0;
+      this.view.worldUniforms.tunnelPhase.value=tunnel?tunnel.start%TUNNEL_LAMP.spacing:0;
       if(tunnel){
         this.view.worldUniforms.tunnel.value.set(0,tunnel.start-this.origin.z,tunnel.end-this.origin.z,0);
         for(let i=0;i<=16;i++){const p=roadAt(tunnel.start+(tunnel.end-tunnel.start)*i/16,this.physics.seed);this.view.worldUniforms.tunnelStations.value[i].set(p.x-this.origin.x,p.y,p.z-this.origin.z,p.bank);}
@@ -233,7 +263,8 @@ export class Game {
     }
   };
   get diagnostics() {
-    return { ...this.stream.stats, climate:this.view.conditions,roll:this.physics.roll,pitch:this.physics.pitch,overturned:this.physics.overturned,stranded:this.physics.stranded, viewport:{width:this.view.renderer.domElement.width,height:this.view.renderer.domElement.height,cssWidth:this.view.renderer.domElement.clientWidth,cssHeight:this.view.renderer.domElement.clientHeight,aspect:this.view.camera.aspect}, recovery:{seconds:this.recovery.seconds,settling:this.recovery.settling,distance:this.recoveryDistance,reason:this.recovery.reason,submerged:this.physics.submerged},cpuFrames:this.cpuFrames,performance: this.view.diagnostics, vehicle: this.visual.diagnostics, audio: this.audio?.diagnostics, drivetrain: { mode:this.physics.drivetrain.mode,direction:this.physics.drivetrain.direction,load:this.physics.drivetrain.load,shifting:this.physics.drivetrain.shifting,gear: this.physics.drivetrain.gear, rpm: this.physics.drivetrain.rpm, slip: this.physics.slip, wheelTravel: this.physics.wheelTravel }, crossing: riverAt(this.physics.z, this.physics.seed).crossing, handling:this.physics.handling,tunnel:tunnelAt(this.physics.z,this.physics.seed),distanceTravelled:this.physics.distanceTravelled,running: this.running, x: this.physics.x, y:this.physics.y, z: this.physics.z, speed: this.physics.speed, origin: { ...this.origin }, geometries: this.view.renderer.info.memory.geometries, textures: this.view.renderer.info.memory.textures, calls: this.view.renderer.info.render.calls, triangles: this.view.renderer.info.render.triangles };
+    return { ...this.stream.stats, impacts:this.physics.impacts, impactMaterial:this.physics.impactMaterial,
+      climate:this.view.conditions,roll:this.physics.roll,pitch:this.physics.pitch,overturned:this.physics.overturned,stranded:this.physics.stranded, viewport:{width:this.view.renderer.domElement.width,height:this.view.renderer.domElement.height,cssWidth:this.view.renderer.domElement.clientWidth,cssHeight:this.view.renderer.domElement.clientHeight,aspect:this.view.camera.aspect}, recovery:{seconds:this.recovery.seconds,settling:this.recovery.settling,distance:this.recoveryDistance,reason:this.recovery.reason,submerged:this.physics.submerged},cpuFrames:this.cpuFrames,performance: this.view.diagnostics, vehicle: this.visual.diagnostics, audio: this.audio?.diagnostics, drivetrain: { power:this.physics.drivetrain.power,electricPower:this.physics.drivetrain.electricPower,boost:this.physics.drivetrain.boost,reserve:this.physics.drivetrain.reserve,mode:this.physics.drivetrain.mode,direction:this.physics.drivetrain.direction,load:this.physics.drivetrain.load,shifting:this.physics.drivetrain.shifting,shiftReady:this.physics.drivetrain.shiftReady,gear: this.physics.drivetrain.gear, rpm: this.physics.drivetrain.rpm, slip: this.physics.slip, wheelTravel: this.physics.wheelTravel }, crossing: riverAt(this.physics.z, this.physics.seed).crossing, handling:this.physics.handling,tunnel:tunnelAt(this.physics.z,this.physics.seed),distanceTravelled:this.physics.distanceTravelled,running: this.running, x: this.physics.x, y:this.physics.y, z: this.physics.z, speed: this.physics.speed, origin: { ...this.origin }, geometries: this.view.renderer.info.memory.geometries, textures: this.view.renderer.info.memory.textures, calls: this.view.renderer.info.render.calls, triangles: this.view.renderer.info.render.triangles };
   }
   async inspectPose(turn: number, pitch: number, roll: number) {
     if (!import.meta.env.DEV) return;

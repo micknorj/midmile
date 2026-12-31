@@ -1,5 +1,5 @@
-import { smooth, bridgeAt, CHUNK_LENGTH, landscapeNoise, naturalHeight, randomAt, regionAt, roadAt, roadShoulderWidth, riverChannelAt, vegetationClearOfRoad, clamp, tunnelAt } from './road';
-import {railCoverage,railPoint} from './roadside';
+import { smooth, bridgeAt, CHUNK_LENGTH, landscapeNoise, naturalHeight, randomAt, regionAt, roadAt, roadShoulderWidth, riverChannelAt, vegetationClearOfRoad, clamp, tunnelAt, biomeAt } from './road';
+import {railCoverage,railPoint,Understorey,vergeHeight} from './roadside';
 import {surfaceHeight} from './surface';
 import {vegetationSlopeCover,grassCover} from './habitat';
 import type { Obstacle } from '../vehicle/collider';
@@ -22,7 +22,8 @@ export function forestCover(x:number,z:number,seed:number,height=naturalHeight(x
   // treeline at these modest elevations. Steep geology still rejects trees.
   const sheltered=1-.35*clamp((elevation-region.ridge*1.6)/Math.max(300,region.ridge*2.5));
   const riparian=Math.exp(-Math.abs(x-river.x)/95)*.24;
-  return clamp((region.forest*.66+stand*.76-.07)*sheltered+riparian-.28*(1-smooth((clearing-.14)/.22)));
+  const habitat=biomeAt(z,seed);
+  return clamp((region.forest*.66+stand*.76-.07+habitat.woods)*sheltered+riparian-.28*(1-smooth((clearing-.14)/.22)));
 }
 
 export function generateScenery(id: number, seed: number): SceneryData {
@@ -40,6 +41,7 @@ export function generateScenery(id: number, seed: number): SceneryData {
   // driveable corridor and the open meadows selected by forestCover.
   const cell=50, first=11, columns=37, slots=2*columns*(CHUNK_LENGTH/cell);
   const occupied=new Uint8Array(slots);
+  const sheltered=new Understorey(start);
   const addTree=(kind:TreeKind,x:number,y:number,z:number,height:number,key:number,canopy=1)=>{
     const width=height*canopy*TREE_PROPORTIONS[kind]*(.92+randomAt(key+6,seed)*.36);
     // Crown footprints must clear the carriageway, barriers and bridge deck,
@@ -49,6 +51,7 @@ export function generateScenery(id: number, seed: number): SceneryData {
     if(!add(kind,x,y,z,width,height,width*(.85+randomAt(key+8,seed)*.3),randomAt(key+7,seed)*Math.PI*2))return;
     solid(x,y,z,Math.max(.16,width*.033),Math.max(.16,width*.033),height*.7,0,'wood');
     const offset=x-roadAt(z,seed).x, column=Math.floor(Math.abs(offset)/cell)-first;
+    if(Math.abs(offset)<110)sheltered.add(x,z,Math.max(.24,width*.05));
     if(column>=0&&column<columns)occupied[(Math.floor((z-start)/cell)*2+Number(offset>0))*columns+column]=1;
   };
   // Young, compact roadside groups break up the even strip of exposed verge.
@@ -66,14 +69,20 @@ export function generateScenery(id: number, seed: number): SceneryData {
     const dx=fill?(slot%columns+first+.16+.68*offset)*cell:0;
     const cx=fill?p.x+(Math.floor(slot/columns)%2?dx:-dx):riparian?channel.x+side*(channel.halfWidth+20+offset*40)
       :p.x+side*(verge?13+offset*(stand< -14?49:16):distant?520+offset**1.45*1680:22+offset**1.1*470);
-    const cover=forestCover(cx,cz,seed);
+    const cover=forestCover(cx,cz,seed),habitat=biomeAt(cz,seed);
     const probability=fill?smooth((cover-.37)/.5)*(1-smooth((dx-2110)/290)):cover;
     if(randomAt(key+3,seed)>probability)continue;
-    const members=fill?4:verge?6:distant?8+(cover>.82?1:0):10+(cover>.72?2:0),patch=landscapeNoise(cx/180,cz/270,seed+127);
+    const members=fill?5:verge?6:distant?9+(cover>.82?1:0):11+(cover>.72?2:0),patch=landscapeNoise(cx/180,cz/270,seed+127);
+    const axis=landscapeNoise(cx/260,cz/380,seed+715)*Math.PI*2;
+    const slender=.52+.45*randomAt(key+9,seed+715);
+    const c=Math.cos(axis),s=Math.sin(axis);
     for(let member=0;member<members;member++){
       const mk=key+member*101,angle=randomAt(mk+7,seed)*Math.PI*2;
       const radius=member===0?0:5+Math.sqrt(randomAt(mk+8,seed))*(fill?10:verge?6:riparian?12:distant?18:16);
-      const x=cx+Math.cos(angle)*radius,z=cz+Math.sin(angle)*radius;
+      // Asymmetric groves follow the surrounding habitat rather than a
+      // repeated circular footprint, with a dense core and scattered saplings.
+      const across=Math.cos(angle)*radius*slender,along=Math.sin(angle)*radius*(1.55-.62*slender);
+      const x=cx+c*across-s*along,z=cz+s*across+c*along;
       if(z<start||z>=start+CHUNK_LENGTH||Math.abs(x-roadAt(z,seed).x)<11)continue;
       const river=riverChannelAt(z,seed),bank=Math.abs(x-river.x);
       if(bank<Math.max(18,river.halfWidth+4))continue;
@@ -81,7 +90,7 @@ export function generateScenery(id: number, seed: number): SceneryData {
       if(randomAt(mk+19,seed)>vegetationSlopeCover(slope))continue;
       const species=randomAt(mk+5,seed),wet=bank<95;
       const exposure=clamp((y-river.y-75)/235+slope*.34);
-      let kind:TreeKind=species>(wet?.61:.83)+exposure*.16?(wet?'birch':'broadleaf')
+      let kind:TreeKind=species>(wet?.61:.83)+exposure*.16-habitat.hardwood?(wet||patch<.24?'birch':'broadleaf')
         :patch+species*.26-exposure*.15>.71?'pine':'conifer';
       const age=randomAt(mk+4,seed);
       const height=verge?3+age*(stand< -14?16:11):(kind==='birch'?8:kind==='broadleaf'?9:10)+age*(distant?15:13);
@@ -100,7 +109,10 @@ export function generateScenery(id: number, seed: number): SceneryData {
     const y=terrainMeshHeight(x,z,seed),slope=Math.abs(terrainMeshHeight(x+2,z,seed)-y)/2;
     if(slope<.45&&randomAt(key+3,seed)<.85)continue;
     const size=.8+randomAt(key+4,seed)*3,foot=y-Math.min(.65,size*(.12+slope*.12)),yaw=randomAt(key+5,seed)*6;
-    if(add('rock',x,foot,z,size*1.2,size*.7,size,yaw))solid(x,foot,z,size*.5,size*.4,size*.65,yaw);
+    if(add('rock',x,foot,z,size*1.2,size*.7,size,yaw)){
+      solid(x,foot,z,size*.5,size*.4,size*.65,yaw);
+      if(Math.abs(x-p.x)<110)sheltered.add(x,z,size*.52);
+    }
   }
   // Low scree fans use spare outcrop instances. Keep the fragments below
   // wheel clearance, away from water and outside the protected road corridor.
@@ -137,6 +149,7 @@ export function generateScenery(id: number, seed: number): SceneryData {
   }
   // Road fringes carry most of the blade budget. The same patch signal
   // drives ground colour, so thinning the geometry exposes matching soil.
+  const slope={x:0,z:0};
   for (let slot = 0; slot < 6620; slot++) {
     if (data.grass.length === INSTANCE_CAPACITY.grass * 7) break;
     // Sample the waterline after the primary road verge and before extra
@@ -147,10 +160,13 @@ export function generateScenery(id: number, seed: number): SceneryData {
     const p = roadAt(z,seed), river = riverChannelAt(z,seed);
     const side = randomAt(key+1,seed) < .5 ? -1 : 1;
     const verge = i < 3000 || (i>=4600 && i<5700), bank = (i >= 4400 && i < 4600) || i>=6300;
-    const width = verge ? 1.46 + randomAt(key+2,seed) * .96 : 2.5 + randomAt(key+2,seed) * 1.95;
+    const short=verge&&i%5===0;
+    const width = short ? .84+randomAt(key+2,seed)*.55
+      : verge ? 1.46 + randomAt(key+2,seed) * .96 : 2.5 + randomAt(key+2,seed) * 1.95;
     const radius = width * .7 + .08;
+    const shoulder=verge ? roadShoulderWidth(z,seed,side) : 0;
     const offset = verge
-      ? roadShoulderWidth(z,seed,side) + .34 + radius * (1 + Math.abs(p.dx)) + randomAt(key+3,seed) ** 1.6 * 5.5
+      ? shoulder + .34 + radius * (1 + Math.abs(p.dx)) + randomAt(key+3,seed) ** 1.6 * (short?.69:5.5)
       : 9 + randomAt(key+3,seed) ** 2 * (i>=5700?25:78);
     const bankOffset=i>=6300?radius+.6+randomAt(key+3,seed)**2*6:5+randomAt(key+3,seed)*32;
     const x = bank ? river.x + side * (river.halfWidth + bankOffset) : p.x + side * offset;
@@ -158,16 +174,24 @@ export function generateScenery(id: number, seed: number): SceneryData {
     if (shore < radius + .5) continue;
     const patch = smooth((grassCover(x,z,seed) - .19) / .45);
     const moisture = 1 - smooth(shore / 40);
-    const chance = clamp((verge?.33:.29) + .86 * patch + .22 * moisture);
+    const shelter=sheltered.cover(x,z);
+    // A finer layer breaks the broad habitat into overlapping mats. Short
+    // volunteers reach into the gravel only where the full disk fits.
+    const colony=landscapeNoise(x*.56,z*.39,seed+823);
+    const chance = clamp((verge?.35:.29)+.84*patch+.25*moisture+.22*shelter+.91*(colony-.5));
     if (randomAt(key+4,seed) > chance) continue;
-    const y = terrainMeshHeight(x,z,seed);
-    const gx = (terrainMeshHeight(x+.5,z,seed) - y) * 2;
-    const gz = (terrainMeshHeight(x,z+.5,seed) - y) * 2;
+    const y = terrainMeshHeight(x,z,seed,slope);
+    const gx=slope.x,gz=slope.z;
     const canopy = smooth((forestCover(x,z,seed,y) - .6) / .4);
     const growth = vegetationSlopeCover(Math.hypot(gx,gz)) * (1 - canopy * (verge ? .22 : .55));
     if (randomAt(key+5,seed) > growth || !vegetationClearOfRoad(x,z,radius,seed)) continue;
-    const height = (.29 + .21 * patch + .10 * moisture + .21 * randomAt(key+6,seed)) * (.7 + .3 * smooth((offset-5)/3));
-    if (add('grass', x, y, z, width, Math.min(height,width*.32), width, randomAt(key+7,seed) * Math.PI * 2)) {
+    const fern=randomAt(key+8,seed)<Math.max(.79*shelter,.68*smooth((moisture-.5)/.4));
+    // Short growth near loose gravel grades into taller, variable meadow
+    // patches. Preserve the wet bank and the fronds in shady sites.
+    const height=vergeHeight(offset-shoulder,patch,moisture,.55*colony+.45*randomAt(key+6,seed),fern);
+    // Shaded sites grow a narrower frond fan. Its aspect ratio also tells
+    // the close shader which form to keep, without another instance buffer.
+    if (add('grass', x, y, z, width, Math.min(height,width*.32), width*(fern?.82:1), randomAt(key+7,seed) * Math.PI * 2)) {
       grassSlope.push(gx,gz);
     }
   }

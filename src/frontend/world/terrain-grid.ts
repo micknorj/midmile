@@ -1,6 +1,7 @@
-import { roadAt, riverAt, terrainHeight, landscapeNoise, smooth } from './road';
+import { CHUNK_LENGTH, roadAt, riverAt, terrainHeight, landscapeNoise, smooth } from './road';
 
 export const TERRAIN_STEP = 10;
+export const TERRAIN_ROWS = CHUNK_LENGTH / TERRAIN_STEP;
 const OFFSETS = [...new Set([
   -12000,-6000,-4000,
   ...Array.from({length:11},(_,i)=>-3000+i*100),
@@ -92,7 +93,19 @@ export function terrainRow(z:number,seed:number):Row{
   row.normals=normals;return row as Row;
 }
 
-export function terrainMeshHeight(x: number, z: number, seed: number): number {
+/** One position per row/column. Keep the shaped sample normals, including at
+ * chunk boundaries: recomputing them from a coarser LOD would introduce seams. */
+export function writeTerrainPositions(row:Row, target:Float32Array, offset:number, localZ:number) {
+  for(let i=0;i<row.x.length;i++) {
+    target[offset++] = row.x[i];
+    target[offset++] = row.y[i];
+    target[offset++] = localZ;
+  }
+}
+
+// Optional derivatives are those of the selected triangle. This also keeps
+// narrow, moving river columns from skewing a hillside tuft across a seam.
+export function terrainMeshHeight(x: number, z: number, seed: number, gradient?:{x:number;z:number}): number {
   const start = Math.floor(z / TERRAIN_STEP) * TERRAIN_STEP, t = (z - start) / TERRAIN_STEP;
   const a = terrainRow(start, seed), b = terrainRow(start + TERRAIN_STEP, seed);
   // Interpolated sorted rows stay sorted, including the moving river samples.
@@ -106,13 +119,27 @@ export function terrainMeshHeight(x: number, z: number, seed: number): number {
     // Same a/c/b and b/c/d triangle split used by generateChunk, including moving river rows.
     if (x <= diagonal && a.x[i + 1] - a.x[i] > 1e-9) {
       const beta = (x - left) / (a.x[i + 1] - a.x[i]);
+      if(gradient){
+        gradient.x=(a.y[i+1]-a.y[i])/(a.x[i+1]-a.x[i]);
+        gradient.z=(b.y[i]-a.y[i]-gradient.x*(b.x[i]-a.x[i]))/TERRAIN_STEP;
+      }
       return a.y[i] * (1 - t - beta) + b.y[i] * t + a.y[i + 1] * beta;
     }
     if (b.x[i + 1] - b.x[i] > 1e-9) {
       const gamma = (right - x) / (b.x[i + 1] - b.x[i]);
+      if(gradient){
+        gradient.x=(b.y[i+1]-b.y[i])/(b.x[i+1]-b.x[i]);
+        gradient.z=(b.y[i+1]-a.y[i+1]-gradient.x*(b.x[i+1]-a.x[i+1]))/TERRAIN_STEP;
+      }
       return a.y[i + 1] * (1 - t) + b.y[i] * gamma + b.y[i + 1] * (t - gamma);
     }
+    if(gradient){gradient.x=0;gradient.z=(b.y[i]-a.y[i])/TERRAIN_STEP;}
     return a.y[i] * (1 - t) + b.y[i] * t;
   }
-  return terrainHeight(x, z, seed);
+  const y=terrainHeight(x,z,seed);
+  if(gradient){
+    gradient.x=(terrainHeight(x+.1,z,seed)-y)*10;
+    gradient.z=(terrainHeight(x,z+.1,seed)-y)*10;
+  }
+  return y;
 }

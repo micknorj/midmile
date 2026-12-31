@@ -14,8 +14,14 @@ Midmile includes or uses third-party software, fonts, textures, audio, and other
 | Nighttime ambient recording (edited) | CC0 1.0 | [Defelozedd94 on Freesound](https://freesound.org/people/Defelozedd94/sounds/522298/) · [License notice](assets/licenses/nature-ambience.txt) |
 | Rain and thunder recordings (edited) | CC0 1.0 | Ylmir, seth-m, Fission9 and Rvgerxini · [Sources and license notice](assets/licenses/weather-ambience.txt) |
 | Licensed vehicle asset | CGTrader Royalty Free License; separate restrictions apply | [CGTrader terms](https://www.cgtrader.com/pages/terms-and-conditions) · [Asset notice](assets/licenses/vehicle-asset.txt) |
-| Engine recording material | Separate, project-specific use permission | [Original audio project](https://github.com/markeasting/engine-audio) · Permission documentation retained by the project maintainer |
+| Engine recording material | Separate, project-specific use permission | [Original audio project](https://github.com/markeasting/engine-audio) · [Owner attestation and limitations](assets/licenses/engine-recordings.txt) |
 | Adapted engine-audio mixing code | MIT | [Mark Oosting's engine-audio project](https://github.com/markeasting/engine-audio) · [License notice](assets/licenses/engine-audio.txt) |
+
+[Audio provenance](assets/audio/sources.json) lists each field recording, edit and checksum. The engine recordings have separate terms from the MIT mixing code.
+
+[Surface provenance](assets/textures/surfaces/sources.json) lists the five ground scans. Midmile generates grass silhouettes at runtime. [Fuji Drift](https://github.com/diffusionstudio/fuji-drift) informed the planting and lighting approach. No code or media from that project is included.
+
+The [vehicle provenance](assets/models/sources.json) identifies the reviewed model and the changes made in Blender. The clear lamp covers come from the original model. Midmile generates the light guides, projector lenses and surrounds procedurally. Its carbon weave and tire tread normal maps use the existing UVs and no third-party source images.
 
 ## Usage Restrictions
 

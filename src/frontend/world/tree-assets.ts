@@ -1,7 +1,7 @@
 import {assetUrl} from '../assets';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { TREE_KINDS, type TreeKind } from './tree-config';
+import { TREE_KINDS, TREE_BANDS, GRASS_BANDS, bandIndex, type TreeKind } from './tree-config';
 import { plantWind, vegetationMaterial, type WorldUniforms } from '../rendering/world-materials';
 import { TREE_CARD_PROFILE } from './tree-card-profile';
 import { FINITE_LIGHTS_FRAGMENT } from '../rendering/finite-lights';
@@ -42,21 +42,29 @@ export function foliageTexture() {
   let seed = 1729;
   const random = () => { seed = Math.imul(seed, 1664525) + 1013904223 | 0; return (seed >>> 0) / 4294967296; };
   ctx.scale(2,1.55);
-  // Interleaved sprays keep a continuous core in the lower mip levels while
-  // leaving fine, broken edges on the outer boughs.
-  for (let b = 0; b < 54; b++) {
-    const side=b%2===0?1:-1, t=b/54;
-    const x=126+side*(10+random()*37)*(1-t*.65), y=427-t*303+random()*28;
-    const angle=side*(.32+random()*.97);
-    ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
-    ctx.strokeStyle = '#8a9b80'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, 20); ctx.lineTo(0, -75); ctx.stroke();
-    for (let n = 0; n < 22; n++) for (const side of [-1, 1]) {
-      const length = (14 + random() * 21) * Math.sin((n + 1) / 24 * Math.PI);
-      const bright = 130 + (random() * 100 | 0);
-      ctx.strokeStyle = `rgb(${bright},${Math.min(255,bright+6)},${bright-9})`; ctx.lineWidth = 3.5;
-      ctx.beginPath(); ctx.moveTo(0, 15 - n * 4); ctx.lineTo(side * length, 4 - n * 4); ctx.stroke();
+  // Needle sprays grow from a common rib. The larger gaps between the
+  // staggered twigs survive minification and break up the outer crown.
+  const spray=(x:number,y:number,angle:number,length:number,spread:number)=>{
+    ctx.save();ctx.translate(x,y);ctx.rotate(angle);
+    ctx.strokeStyle='#8a9b80';ctx.lineWidth=2.6;
+    ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,-length);ctx.stroke();
+    for(let n=0;n<length/2.6;n++)for(const side of [-1,1]){
+      const t=n*2.6/length,at=-length*t;
+      const reach=spread*(.45+.55*random())*Math.sin(.18+t*2.87);
+      const bright=130+Math.floor(83*random()+31*t);
+      ctx.strokeStyle=`rgb(${bright},${bright+6},${bright-9})`;ctx.lineWidth=2.5;
+      ctx.beginPath();ctx.moveTo(0,at);ctx.lineTo(side*reach,at-7-reach*.52);ctx.stroke();
     }
     ctx.restore();
+  };
+  spray(126,486,0,406,27);
+  for(let b=0;b<26;b++){
+    const side=b%2===0?1:-1,t=b/26;
+    const y=477-t*344+random()*9,angle=side*(.74+random()*.43-.36*t);
+    const length=(70+random()*20)*(1-.31*t);
+    spray(126,y,angle,length,24);
+    spray(126+Math.sin(angle)*length*.38,y-Math.cos(angle)*length*.38,
+      angle-side*.54,length*.67,15);
   }
   for (let l = 0; l < 315; l++) {
     const x = 265 + random() * 235, y = 36 + random() * 463;
@@ -100,8 +108,8 @@ function colorize(geometry: THREE.BufferGeometry, color: THREE.Color, bark = fal
 export function treeGeometry(kind: TreeKind, middle = false) {
   const birch = kind === 'birch', broad = birch || kind === 'broadleaf', pine = kind === 'pine';
   const bark = new THREE.Color(birch ? 0xb8b6a1 : 0x897767);
-  const green = new THREE.Color(broad ? (birch ? 0x8d9868 : 0x758354) : pine ? 0x606e4a : 0x536446);
-  const parts: THREE.BufferGeometry[] = [];
+  const green = new THREE.Color(broad ? (birch ? 0x9aa967 : 0x74884e) : pine ? 0x71834e : 0x56704e);
+  const parts: THREE.BufferGeometry[] = [], fine: THREE.BufferGeometry[] = [];
   const cylinder = (a: THREE.Vector3, b: THREE.Vector3, bottom: number, top: number) => {
     const direction = b.clone().sub(a), centre = a.clone().add(b).multiplyScalar(.5);
     const trunk=bottom>.02;
@@ -149,6 +157,17 @@ export function treeGeometry(kind: TreeKind, middle = false) {
       const cp=card.getAttribute('position');
       if(!middle)for(let i=0;i<cp.count;i++) cp.setZ(i,-Math.abs(cp.getX(i)/width)*height*.3);
       card.rotateX(broad ? Math.sin(c*2.7)*.65 : -.3 + (c%3)*.3).rotateY(twist).translate(centre.x,centre.y,centre.z);
+      // Flatten the lower sprays into tiers and cant their tips away from
+      // the stem. Keep the radial envelope of the baked distant views.
+      if(!broad){
+        const taper=level/(rings-1);
+        const thickness=(middle?.78:.56)+.22*taper+.12*Math.sin(2.7*angle+3*c);
+        const slope=(pine?.28:-.24)+.32*taper+.12*Math.sin(angle+4.1*c);
+        for(let i=0;i<cp.count;i++){
+          const along=(cp.getX(i)-centre.x)*Math.cos(angle)+(cp.getZ(i)-centre.z)*Math.sin(angle);
+          cp.setY(i,centre.y+(cp.getY(i)-centre.y)*thickness+along*slope);
+        }
+      }
       // Light the bough as a volume. Flat planes and uniformly sky-facing
       // normals both collapse the separation between lit and shaded branches.
       const normals=card.getAttribute('normal');
@@ -159,8 +178,12 @@ export function treeGeometry(kind: TreeKind, middle = false) {
       }
       const uv = card.getAttribute('uv');
       for(let i = 0; i < uv.count; i++) uv.setXY(i, (broad ? .52 : .045) + uv.getX(i)*(broad ? .455 : .4), .22+uv.getY(i)*.75);
-      const tint = green.clone().multiplyScalar(.39+.48*t+.43*level/rings);
-      parts.push(colorize(card,tint));
+      const tint = green.clone().multiplyScalar(.43+.43*t+.44*level/rings);
+      // Group the overlapping interior cards and individual leaves at the
+      // end of the buffer. The first range keeps the skeleton, intervening
+      // sprays and outer tips on every bough, even in the shadow pass.
+      const overlap=middle?c===1:c===1||c===5||c===7||c===10;
+      (overlap?fine:parts).push(colorize(card,tint));
       if(!middle) {
         // Individual folded leaves/needle fans occupy real volume close to the
         // road. Textured branch sprays fill the crown between these small forms.
@@ -176,12 +199,15 @@ export function treeGeometry(kind: TreeKind, middle = false) {
           shape.computeVertexNormals();shape.rotateX(leaf*1.7+c).rotateY(twist+leaf*2.399);
           shape.translate(centre.x+Math.sin(leaf*4+c)*width*.24,centre.y+Math.cos(leaf*3+c)*height*.22,centre.z+Math.cos(leaf*2+c)*width*.24);
           // Match indexed branch geometry before merging.
-          shape.setIndex(Array.from({length:broad?12:6},(_,i)=>i));parts.push(colorize(shape,tint.clone().multiplyScalar(.95+leaf*.06)));
+          shape.setIndex(Array.from({length:broad?12:6},(_,i)=>i));fine.push(colorize(shape,tint.clone().multiplyScalar(.95+leaf*.06)));
         }
       }
     }
   }
+  const economyCount=parts.reduce((n,part)=>n+part.index!.count,0);
+  parts.push(...fine);
   const geometry = mergeGeometries(parts)!; parts.forEach(part=>part.dispose());
+  geometry.userData.economyCount=economyCount;
   geometry.computeBoundingBox(); geometry.scale(1,1/geometry.boundingBox!.max.y,1); geometry.computeBoundingSphere(); return geometry;
 }
 
@@ -198,13 +224,29 @@ export function treeWind<T extends THREE.MeshStandardMaterial | THREE.MeshLamber
         transformed.xz*=1.+habit.x*.26*level;
         transformed.xz+=habit*.095*level*level;
         #ifdef USE_COLOR
-          vColor.rgb*=1.+habit.y*vec3(.49,.27,-.11);
+          float rtCanopyAO=mix(.66,1.13,smoothstep(.14,.97,level));
+          vColor.rgb*=rtCanopyAO*(1.+habit.y*vec3(.43,.29,-.12));
         #endif
       #endif
       #include <project_vertex>
     `);
+    // Preserve fine sprays in minified mips. Test the same filtered alpha
+    // in the depth pass, leaving the opaque bark portion of the map intact.
+    if(material.map instanceof THREE.CanvasTexture){
+      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+        #include <map_fragment>
+        #ifdef USE_MAP
+          vec2 rtTexel=fwidth(vMapUv)*vec2(textureSize(map,0));
+          float rtMip=smoothstep(2.,30.,max(rtTexel.x,rtTexel.y));
+          // Transparent canvas texels are black. Compensate for the lost
+          // colour in filtered mips without changing the coverage test.
+          diffuseColor.rgb/=mix(1.,max(diffuseColor.a,.34),.72*rtMip);
+          diffuseColor.a=min(1.,diffuseColor.a*(1.+.36*rtMip));
+        #endif
+      `);
+    }
   };
-  tree.customProgramCacheKey=()=>key+'-tree-habit-1';
+  tree.customProgramCacheKey=()=>key+'-tree-habit-3';
   return tree;
 }
 
@@ -264,7 +306,11 @@ export function impostorMaterial(texture: THREE.Texture, state: WorldUniforms) {
     shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       #ifdef USE_INSTANCING
         float angle=mod(atan(localEye.x,localEye.y)+6.2831853,6.2831853);
-        float rtView=angle/1.5707963,rtFrame=floor(rtView);
+        float rtView=angle/1.5707963;
+        // Low samples one baked orientation at distance. The closer, fully
+        // modelled crowns are unaffected by the atlas budget.
+        if(rtTreeLimit<1500.)rtView=mod(floor(rtView+.5),4.);
+        float rtFrame=floor(rtView);
         vMapUv.x+=rtFrame*.125;
         rtAtlasOffset=rtFrame<3.0?.125:-.375;
         rtAtlasBlend=smoothstep(.15,.85,fract(rtView));
@@ -284,64 +330,92 @@ export function impostorMaterial(texture: THREE.Texture, state: WorldUniforms) {
     shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',FINITE_LIGHTS_FRAGMENT.replace('#if ( NUM_SPOT_LIGHTS > 0 ) && defined( RE_Direct )','#if 0 // midmile distant headlight exclusion'));
     shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>',THREE.ShaderChunk.alphatest_fragment.replaceAll('alphaTest','rtCrownCutoff'));
   };
-  return vegetationMaterial(faded,state,false);
+  return vegetationMaterial(faded,state,'atlas');
 }
 
-/** Coverage overlaps the next representation before retiring the previous one.
- * For contexts without MSAA, contract the silhouette toward its rooted centre. */
+/** Overlap adjacent LODs and preserve coverage on both MSAA and FXAA targets. */
 export function plantFade<T extends THREE.MeshStandardMaterial|THREE.MeshLambertMaterial>(material:T, state: WorldUniforms, tier: 0|1|2, grass=false) {
   material.alphaToCoverage=true;
+  const budget=grass?state.grassDetail:state.treeDetail;
+  const bands=grass
+    ? GRASS_BANDS.map(b=>new THREE.Vector4(b.hero,b.limit-b.farFade,b.nearFade,b.farFade))
+    : TREE_BANDS.map(b=>new THREE.Vector4(b.hero,b.middle,b.nearFade,b.farFade));
+  const band={get value(){return bands[bandIndex(budget.value)];}};
+  const limit={get value(){return TREE_BANDS[bandIndex(budget.value)].limit;}};
   const previous=material.onBeforeCompile, key=material.customProgramCacheKey();
   material.onBeforeCompile=(shader,renderer)=>{
     previous.call(material,shader,renderer);
-    shader.uniforms.rtTreeDetail=grass?state.grassDetail:state.treeDetail;shader.uniforms.rtDistantDetail=state.distantDetail;
+    shader.uniforms.rtPlantBand=band;shader.uniforms.rtTreeLimit=limit;shader.uniforms.rtDistantDetail=state.distantDetail;
     shader.uniforms.rtLodScale=state.lodScale;
     // Separate scalars fit unused components of Three's varyings on LibreWolf.
     // A new vec4 exceeds its eight-vector packing budget. The middle tier encodes
     // its two non-overlapping transitions in one signed scalar.
     const atlas=tier===2?'varying float rtAtlasOffset; varying float rtAtlasBlend;':'';
     const samples=renderer.getContext().getContextAttributes()?.antialias;
-    if(grass&&tier===0)shader.vertexShader='attribute float form;\n'+shader.vertexShader;
-    shader.vertexShader=`varying float rtPlantFade; ${atlas} uniform float rtLodScale; uniform float rtTreeDetail;\n${shader.vertexShader}`;
+    shader.uniforms.rtSampleCoverage={get value(){
+      const target=renderer.getRenderTarget();
+      return target?target.samples>0:!!samples;
+    }};
+    if(grass&&tier===0)shader.vertexShader='attribute float form; attribute vec4 bladeProfile;\n'+shader.vertexShader;
+    shader.vertexShader=`varying float rtPlantFade; ${atlas} uniform float rtLodScale; uniform vec4 rtPlantBand; uniform float rtTreeLimit;\n${shader.vertexShader}`;
     shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`
       #ifdef USE_INSTANCING
         vec3 rtBase=(modelMatrix*instanceMatrix*vec4(0.0,0.0,0.0,1.0)).xyz;
         float rtTreeDistance=length(cameraPosition.xz-rtBase.xz),rtTreeHeight=length(instanceMatrix[1].xyz);
-        float rtBudget=rtTreeDetail;float rtHero=rtBudget*${grass?'50.0':'clamp(rtTreeHeight*3.4*rtLodScale,35.0,70.0)'};
-        float rtReach=rtBudget*${grass?'180.0':'max(240.0,min(420.0,rtTreeHeight*18.0*rtLodScale))'};
-        float rtNearFade=smoothstep(rtHero,rtHero+25.0,rtTreeDistance),rtFarFade=smoothstep(rtReach,rtReach+45.0,rtTreeDistance);
+        float rtHero=${grass?'rtPlantBand.x':'rtPlantBand.x*clamp(rtTreeHeight*3.4*rtLodScale,35.0,70.0)'};
+        float rtReach=${grass?'rtPlantBand.y':'max(156.,rtPlantBand.y*clamp(rtTreeHeight*18.0*rtLodScale,240.0,420.0))'};
+        float rtNearFade=smoothstep(rtHero,rtHero+rtPlantBand.z,rtTreeDistance),rtFarFade=smoothstep(rtReach,rtReach+rtPlantBand.w,rtTreeDistance);
         rtPlantFade=${tier===0?'1.-rtNearFade':tier===1?'min(rtNearFade,1.-rtFarFade)':'rtFarFade'};
         rtPlantFade=min(1.,rtPlantFade*1.8);
+        ${tier===2?'rtPlantFade*=1.-smoothstep(rtTreeLimit*.76,rtTreeLimit,rtTreeDistance);':''}
         ${grass&&tier===1?`
         // Keep short, dense growth between the individual roadside blades.
         // The same rooted cards rise into the middle distance without a cut.
         float pasture=fract(dot(instanceMatrix[3].xz,vec2(.187,.591)));
-        float understory=mix(.43,.79,pasture);
+        // Leave the closest metres to the real bent blades. Grow the
+        // supporting cards in from the ground, hiding the transverse edge.
+        float onset=smoothstep(2.8,min(13.,rtHero*.35),rtTreeDistance);
+        float understory=mix(.27,.64,pasture)*onset;
         float rise=mix(understory,1.,rtNearFade);
         transformed.y=(transformed.y+.07)*rise-.07;
-        transformed.xz*=mix(.81,1.,rtNearFade);
-        rtPlantFade=max(rtPlantFade,(1.-rtNearFade)*.88);
+        transformed.xz*=mix(.95,1.,rtNearFade);
+        rtPlantFade=max(rtPlantFade,(1.-rtNearFade)*smoothstep(0.,.65,onset));
         `:''}
         ${grass&&tier===0?`
         // Instance dimensions and the chunk-local position remain stable
         // through origin shifts. Wide moist-bank clumps favour ferns.
         float site=fract(dot(instanceMatrix[3].xz,vec2(.387,.591)));
         float width=length(instanceMatrix[0].xyz);
-        float species=site<.14&&width<2.?2.:site>mix(.71,.34,smoothstep(1.8,3.,width))?1.:0.;
+        // Compensate only the blade edges for subpixel coverage. The
+        // centreline, rooting disk and bent wind path remain stationary.
+        float shortGrowth=1.-smoothstep(.1,.25,rtTreeHeight/width);
+        float coverage=mix(clamp(1.57/width,.53,1.05),1.48,smoothstep(8.,max(20.,rtHero),rtTreeDistance));
+        transformed.xz+=bladeProfile.zw*(coverage-1.)-bladeProfile.xy*(.37*shortGrowth);
+        bool understorey=length(instanceMatrix[2].xyz)<width*.9;
+        float species=understorey?1.:site<.071&&width<2.?2.:site>mix(.97,.75,smoothstep(1.8,3.,width))?1.:0.;
         // Break up repeated broad leaves while keeping the existing blades.
         if(form>2.5)transformed*=smoothstep(.24,.74,site)*(1.-.45*smoothstep(1.6,3.,width));
         else if(form>.5&&form!=species)transformed=vec3(0.);
-        vColor.rgb*=mix(vec3(.84,.91,.93),vec3(1.12,1.05,.95),site);
+        float straw=smoothstep(.57,.96,site)*smoothstep(.23,.8,position.y);
+        vColor.rgb*=mix(vec3(.86,.95,.87),vec3(1.72,1.03,.91),straw);
+        if(understorey)vColor.rgb*=vec3(.77,.97,.90);
         `:''}
-        ${samples?'':'transformed.xz*=rtPlantFade;'}
       #endif
       #include <project_vertex>
       // Preparation/culling margins retain both representations around a band.
       // Fully faded instances need no rasterization or repeated fragment work.
       if(rtPlantFade<=0.)gl_Position=vec4(2.0,2.0,2.0,1.0);
     `);
-    shader.fragmentShader=`varying float rtPlantFade; ${atlas}\n${shader.fragmentShader}`;
-    if(samples)shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',
+    shader.fragmentShader=`uniform bool rtSampleCoverage; varying float rtPlantFade; ${atlas}\n${shader.fragmentShader}`;
+    shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>',`
+      #include <alphatest_fragment>
+      // A fixed screen-space threshold stays still on pause. Only the fade
+      // bands need this fallback on unsampled HDR targets.
+      if(!rtSampleCoverage && (rtPlantFade<1. || diffuseColor.a<1.)){
+        float threshold=fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
+        if(diffuseColor.a*rtPlantFade<=threshold)discard;
+      }
+    `).replace('#include <opaque_fragment>',
       '#include <opaque_fragment>\ngl_FragColor.a*=rtPlantFade;');
   };
   material.customProgramCacheKey=()=>`${key}-fade-${grass?'grass':'tree'}-${tier}-vertex-3`;return material;

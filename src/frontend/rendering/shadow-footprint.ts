@@ -1,9 +1,9 @@
 import {DirectionalLight, Vector3} from 'three';
 import type {Detail} from './graphics';
 
-// One forward-biased map keeps both projectors and terrain within WebGL2's
-// sampler budget. Look ahead even at rest so acceleration never shifts the grid.
-const halfWidth = {Low:61, Medium:105, High:124, Ultra:166};
+// The far map encloses both cascades for the stream's conservative caster
+// bounds. Look ahead even at rest so acceleration never shifts the grid.
+const halfWidth = {Low:61, Medium:105, High:166, Ultra:166};
 const forwardBias = .7;
 const lightDistance = 300;
 const worldUp = new Vector3(0,1,0);
@@ -14,6 +14,8 @@ export class ShadowFootprint {
   private centre = new Vector3();
   private extent = halfWidth.Medium;
   private sun = new Vector3();
+  private near?:DirectionalLight;
+  private close = new Vector3();
   private last = {x:0,y:0,z:0,heading:0,origin:{x:0,z:0}};
   revision = 0;
 
@@ -39,14 +41,35 @@ export class ShadowFootprint {
     this.follow(light,x,y,z,heading,origin);
   }
 
+  setCascade(light:DirectionalLight, near?:DirectionalLight) {
+    this.near=near;
+    if(near){
+      const camera=near.shadow.camera;
+      camera.left=camera.bottom=-48;
+      camera.right=camera.top=48;
+      camera.near=1;
+      camera.far=lightDistance*2;
+      camera.updateProjectionMatrix();
+    }
+    const {x,y,z,heading,origin}=this.last;
+    this.follow(light,x,y,z,heading,origin);
+  }
+
   follow(light:DirectionalLight, x:number, y:number, z:number, heading:number, origin:{x:number;z:number}) {
     this.last.x=x;this.last.y=y;this.last.z=z;this.last.heading=heading;
     this.last.origin.x=origin.x;this.last.origin.z=origin.z;
     const lead = this.extent * forwardBias;
     const target = this.centre.set(x + lead*Math.sin(heading), y, z + lead*Math.cos(heading));
+    this.place(light,target,origin);
+    // The receiver region is widest in turns. Keep lateral coverage and
+    // room for the chase arm while favouring the approaching road.
+    if(this.near)this.place(this.near,this.close.set(x+12*Math.sin(heading),y,z+12*Math.cos(heading)),origin);
+  }
+
+  private place(light:DirectionalLight,target:Vector3,origin:{x:number;z:number}){
     // Quantize in absolute light space so rebasing the local origin doesn't
     // shift a stationary object's shadow by a fraction of a texel.
-    const step = 2*this.extent/light.shadow.mapSize.x;
+    const step = 2*light.shadow.camera.right/light.shadow.mapSize.x;
     for (const axis of [this.right, this.up]) {
       const v = target.dot(axis);
       target.addScaledVector(axis, Math.round(v/step)*step - v);

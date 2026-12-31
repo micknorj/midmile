@@ -1,6 +1,8 @@
 /.private/
 /.local/
 /AGENTS.md
+/FEEDBACK-RUN.md
+/audit_report.md
 /node_modules/
 /dist/
 /.wrangler/

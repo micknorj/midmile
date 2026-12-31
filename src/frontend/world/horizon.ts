@@ -1,7 +1,7 @@
-import {terrainColors} from './generate';
+import {writeTerrainColors} from './generate';
 import {CHUNK_LENGTH} from './road';
 import {CHUNK_RADIUS} from './window';
-import {terrainRow} from './terrain-grid';
+import {terrainRow,writeTerrainPositions} from './terrain-grid';
 
 export interface HorizonData {
   center:number;
@@ -19,15 +19,37 @@ const bands=[
   [-reach, -CHUNK_RADIUS*CHUNK_LENGTH+overlap],
   [(CHUNK_RADIUS+1)*CHUNK_LENGTH-overlap,reach],
 ];
+/**
+ * Each six-index quad starts with its near and far rows in increasing Z.
+ * Skip only quads completely under a loaded chunk. The overlap has exact
+ * chunk-edge rows on every tier. Keep a straddling quad during a large jump.
+ */
+export function visibleHorizonIndices(
+  positions:ArrayLike<number>,indices:Uint16Array,target:Uint16Array,start:number,end:number,
+) {
+  const boundary=(row:0|1,limit:number)=>{
+    let lo=0,hi=indices.length/6;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      const z=positions[indices[mid*6+row]*3+2];
+      if(row===0?z<limit:z<=limit)lo=mid+1;
+      else hi=mid;
+    }
+    return lo*6;
+  };
+  const left=boundary(0,start),right=boundary(1,end);
+  if(right<=left){target.set(indices);return indices.length;}
+  target.set(indices.subarray(0,left));
+  target.set(indices.subarray(right),left);
+  return left+indices.length-right;
+}
 type Row = {positions:Float32Array;normals:Float32Array;colors:Float32Array};
 let previous=new Map<number,Row>(),previousSeed=NaN;
 function sample(z:number,seed:number):Row {
   const row=terrainRow(z,seed),positions=new Float32Array(row.x.length*3);
-  const pigments=terrainColors(row,z,seed),colors=new Float32Array(positions.length);
-  for(let i=0;i<row.x.length;i++){
-    positions[i*3]=row.x[i];positions[i*3+1]=row.y[i];
-    colors.set(pigments[i],i*3);
-  }
+  const colors=new Float32Array(positions.length);
+  writeTerrainPositions(row,positions,0,0);
+  writeTerrainColors(row,z,seed,colors);
   return {positions,normals:row.normals,colors};
 }
 

@@ -14,12 +14,13 @@ export function validateClimate(value: unknown): Climate {
 
 // Linear light intensities. The sky, key light, fog and reflections share one sun direction.
 export const lighting = {
-  Night: {direction:[-.22,.205,.96], key:0xc4d5ed, strength:.43, sky:0xadc0d7, ground:0x57585a, fill:.35, fog:0x243249, exposure:1.06},
+  Night: {direction:[-.22,.205,.96], key:0xc4d5ed, strength:.44, sky:0xadc4e4, ground:0x64718a, fill:.47, fog:0x27364f, exposure:1.06},
   Day: {direction:[.82,.69,.25], key:0xfff1d5, strength:3.65, sky:0xb8d7ff, ground:0x8a795f, fill:1.05, fog:0x9fbad2, exposure:.92},
   'Golden Hour': {direction:[.095,.153,.98], key:0xffb668, strength:3.35, sky:0xaacbff, ground:0x716662, fill:.94, fog:0xb8a299, exposure:.95}
 } as const;
 
 export class Conditions {
+  private readonly phase: number;
   climate = validateClimate(null);
   seconds = 0;
   rain = 0;
@@ -34,16 +35,27 @@ export class Conditions {
   private readonly reduced = typeof matchMedia==='function'
     ? matchMedia('(prefers-reduced-motion: reduce), (prefers-reduced-flashing: reduce)') : undefined;
   get reducedMotion(){return !!this.reduced?.matches;}
-  set(value:Climate) {
-    this.climate = {...value};
+  constructor(seed=0) {
+    // Offset only the weather front. Strike times and the simulation clock
+    // stay relative to this drive, independently of the selected sun angle.
+    this.phase=(Math.imul(seed^(seed>>>16),0x9e3779b1)>>>0)*(2100/4294967296);
     this.update(0,true);
+  }
+  set(value:Climate) {
+    const weatherChanged=this.climate.weather!==value.weather;
+    this.climate = {...value};
+    // Toggling flashes must take effect while paused without jumping from
+    // accumulated wetness to the instantaneous weather target.
+    if(weatherChanged)this.update(0,true);
+    else this.updateStorm(0);
   }
   update(dt:number, snap=false) {
     this.seconds += dt;
     const weather = this.climate.weather;
     // A slow front crosses the valley independently of the selected sun position.
+    const t=this.seconds+this.phase;
     const front = weather === 'Auto'
-      ? .45 - .36*Math.cos(this.seconds/91) - .19*Math.cos(this.seconds/67)
+      ? .45 - .36*Math.cos(t/91) - .19*Math.cos(t/67)
       : weather === 'Clear' ? 0 : weather === 'Rain' || weather === 'Thunderstorm' ? 1 : .55;
     const storm=weather==='Thunderstorm'?1:weather==='Auto'?Math.min(1,Math.max(0,(front-.82)/.09)):0;
     this.storm+=(storm-this.storm)*(snap?1:1-Math.exp(-dt/6));

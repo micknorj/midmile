@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {DEFAULT_GRAPHICS,detailIndex,type Graphics} from '../rendering/graphics';
 import { generateChunk, type ChunkData } from './generate';
-import { CHUNK_LENGTH, roadAt } from './road';
+import { CHUNK_LENGTH, ROAD_STEP, roadAt } from './road';
 import { chunkWindow, MAX_CHUNKS,preparationCenter } from './window';
 import { SceneryAssets, ScenerySlot } from './scenery-view';
 import { RoadTopology } from './topology';
@@ -9,8 +9,9 @@ import type { Obstacle } from '../vehicle/collider';
 import { surfaceMaterial, WorldUniforms } from '../rendering/world-materials';
 import { TREE_KINDS, type TreeKind } from './tree-config';
 import { SurfaceTextures } from '../rendering/surface-textures';
-import {generateHorizon,type HorizonData} from './horizon';
+import {generateHorizon,visibleHorizonIndices,type HorizonData} from './horizon';
 import {terrainLodIndices,terrainLodRanges,TERRAIN_BAND_CELLS} from './terrain-lod';
+import {TERRAIN_ROWS} from './terrain-grid';
 
 type Slot = { group: THREE.Group; meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]; scenery: ScenerySlot; obstacles: Obstacle[];hasBridge:boolean;terrainFine?:Uint8Array;terrainIndices:Uint16Array[];terrainIndex?:THREE.BufferAttribute;terrainLod:number;terrainBounds:Float32Array;terrainRanges:Uint32Array[];terrainCullRevision:number };
 type Job = { id: number; token: number; started: number;horizon?:boolean };
@@ -21,7 +22,7 @@ export class WorldStream {
   private completed: ChunkData | undefined;
   private completedHorizon?:HorizonData;
   private horizon:THREE.Mesh<THREE.BufferGeometry,THREE.MeshStandardMaterial>;
-  private horizonCutoff={value:new THREE.Vector2()};
+  private horizonStart=NaN;private horizonEnd=NaN;private horizonSource?:Uint16Array;
   private horizonCenter=NaN;private horizonIndices:Uint16Array[]=[];private horizonIndex?:THREE.BufferAttribute;
   private token = 0;
   private generationSamples=import.meta.env.DEV?new Float32Array(120):undefined;
@@ -55,7 +56,7 @@ export class WorldStream {
     new THREE.MeshStandardMaterial({ color: 0xc4cbbf, roughness: .85 }),
     new THREE.MeshStandardMaterial({ color: 0x12282b, vertexColors:true, roughness: .18, metalness: 0, transparent:true, depthWrite:false }),
     new THREE.MeshStandardMaterial({color:0x727672,roughness:1,side:THREE.DoubleSide}),
-    new THREE.MeshStandardMaterial({color:0xe2cdb0,emissive:0xffd7a3,emissiveIntensity:2,roughness:1,side:THREE.DoubleSide}),
+    new THREE.MeshStandardMaterial({color:0xe2cdb0,emissive:0xffd7a3,emissiveIntensity:4.2,roughness:1,side:THREE.DoubleSide}),
     new THREE.MeshStandardMaterial({color:0x777c80,roughness:.97}),
     new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,side:THREE.DoubleSide}),
   ];
@@ -67,13 +68,10 @@ export class WorldStream {
     this.materials[4].envMapIntensity=1.15;
     surfaceMaterial(this.materials[5],'concrete',state);surfaceMaterial(this.materials[8],'rock',state,this.surfaceTextures);surfaceMaterial(this.materials[6],'plain',state);surfaceMaterial(this.materials[7],'concrete',state);
 
-    const horizonMaterial=surfaceMaterial(this.materials[0].clone(),'terrain',state,this.surfaceTextures),compile=horizonMaterial.onBeforeCompile,key=horizonMaterial.customProgramCacheKey();
-    horizonMaterial.onBeforeCompile=(shader,renderer)=>{
-      compile.call(horizonMaterial,shader,renderer);shader.uniforms.rtHorizonCutoff=this.horizonCutoff;
-      shader.fragmentShader='uniform vec2 rtHorizonCutoff;\n'+shader.fragmentShader.replace('#include <clipping_planes_fragment>','#include <clipping_planes_fragment>\nif(rtPosition.z>=rtHorizonCutoff.x&&rtPosition.z<=rtHorizonCutoff.y)discard;');
-    };
-    horizonMaterial.customProgramCacheKey=()=>key+'-horizon';
-    this.horizon=new THREE.Mesh(new THREE.BufferGeometry(),horizonMaterial);this.horizon.visible=false;this.scene.add(this.horizon);
+    // Cull the hidden overlap in the index buffer. The horizon can share
+    // the local terrain program without a second shader or a pixel discard.
+    this.horizon=new THREE.Mesh(new THREE.BufferGeometry(),this.materials[0]);
+    this.horizon.visible=false;this.scene.add(this.horizon);
     this.startWorker();
   }
   async initialize() { await Promise.all([this.sceneryAssets.ready, this.surfaceTextures.ready]); }
@@ -112,7 +110,7 @@ export class WorldStream {
     return { group, meshes, scenery, obstacles: [],hasBridge:false,terrainIndices:[],terrainLod:0,terrainBounds:new Float32Array(),terrainRanges:[],terrainCullRevision:-1 };
   }
   private upload(slot: Slot, data: ChunkData) {
-    slot.hasBridge=false;for(let i=2;i<data.shoulderColors.length;i+=3)if(data.shoulderColors[i]>.5){slot.hasBridge=true;break;}
+    slot.hasBridge=data.structure.length>0;
     const arrays = [data.terrain, data.road, data.shoulder, data.markings, data.water,data.tunnel,data.tunnelLamps,data.structure,data.excavation];
     slot.meshes.forEach((mesh, i) => {
       const geometry = mesh.geometry;
@@ -131,7 +129,12 @@ export class WorldStream {
       (position.array as Float32Array).fill(0,array.length); position.needsUpdate = true;
       geometry.setDrawRange(0, array.length / 3);
       if (i === 0) {
-        if(!slot.terrainFine||slot.terrainFine.some((v,i)=>v!==data.terrainFine[i])){slot.terrainFine=data.terrainFine;slot.terrainIndices=terrainLodIndices(array.length/(20*18),20,data.terrainFine);slot.terrainRanges=terrainLodRanges(array.length/(20*18),20,data.terrainFine);}
+        if(!slot.terrainFine||slot.terrainFine.some((v,i)=>v!==data.terrainFine[i])){
+          slot.terrainFine=data.terrainFine;
+          const cells=data.terrainFine.length;
+          slot.terrainRanges=terrainLodRanges(cells,TERRAIN_ROWS,data.terrainFine);
+          slot.terrainIndices=terrainLodIndices(cells,TERRAIN_ROWS,data.terrainFine,slot.terrainRanges);
+        }
         slot.terrainIndex??=new THREE.BufferAttribute(new Uint16Array(slot.terrainIndices[0].length),1).setUsage(THREE.DynamicDrawUsage);
         slot.terrainIndex!.set(slot.terrainIndices[0]);slot.terrainIndex!.needsUpdate=true;geometry.setIndex(slot.terrainIndex!);geometry.setDrawRange(0,slot.terrainIndices[0].length);slot.terrainLod=0;
         let color = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
@@ -141,14 +144,22 @@ export class WorldStream {
         if (!normal) { normal = new THREE.BufferAttribute(new Float32Array(data.terrainNormals.length), 3); geometry.setAttribute('normal', normal); }
         normal.set(data.terrainNormals); normal.needsUpdate = true;
       }
+      else if(i===5){
+        let normal=geometry.getAttribute('normal') as THREE.BufferAttribute|undefined;
+        if(!normal||normal.count<position.count){
+          normal=new THREE.BufferAttribute(new Float32Array(position.array.length),3).setUsage(THREE.DynamicDrawUsage);
+          geometry.setAttribute('normal',normal);
+        }
+        normal.set(data.tunnelNormals);normal.needsUpdate=true;
+      }
       else {
-        if(i===1&&!geometry.hasAttribute('color')){
-          // Two mirrored six-vertex strips per segment. Pass the distance
-          // from the crown as a normalized byte, independent of bends/bank.
-          const across=new Uint8Array(array.length);
-          const edge=[1,1,0,0,1,0,0,0,1,1,0,1];
-          for(let j=0;j<position.count;j++)across[j*3]=255*edge[j%12];
-          geometry.setAttribute('color',new THREE.BufferAttribute(across,3,true));
+        if(i===1){
+          let color=geometry.getAttribute('color') as THREE.BufferAttribute|undefined;
+          if(!color){
+            color=new THREE.BufferAttribute(new Uint8Array(data.roadColors.length),3,true);
+            geometry.setAttribute('color',color);
+          }
+          color.set(data.roadColors);color.needsUpdate=true;
         }
         if(i===4||i===2){
           const values=i===4?data.waterColors:data.shoulderColors;
@@ -202,7 +213,7 @@ export class WorldStream {
           if(!attribute){attribute=new THREE.BufferAttribute(new Float32Array(array.length),3).setUsage(THREE.DynamicDrawUsage);this.horizon.geometry.setAttribute(name,attribute);}
           attribute.set(array);attribute.needsUpdate=true;
         }
-        this.horizonIndices=data.indices;this.updateHorizonIndex();
+        this.horizonIndices=data.indices;
         this.horizonCenter=data.center;this.horizon.position.set(-this.origin.x,0,data.center*CHUNK_LENGTH-this.origin.z);this.horizon.geometry.computeBoundingSphere();this.horizon.visible=true;
       }
     }
@@ -236,10 +247,26 @@ export class WorldStream {
     mesh.visible=last>=0;
     mesh.geometry.setDrawRange(last>=0?ranges[first]:0,last>=0?ranges[last]-ranges[first]:0);
   }
+  private deckInShadow(slot:Slot,id:number,x:number,z:number) {
+    const {shadow,headlights}=this.sceneryAssets.state;
+    const geometry=slot.meshes[2].geometry;
+    const position=geometry.getAttribute('position'),tint=geometry.getAttribute('color');
+    // Three six-vertex strips at each station. Only slabs and their buried
+    // approaches cast, and only when they overlap a real shadow frustum.
+    for(let i=0;i<CHUNK_LENGTH/ROAD_STEP;i++){
+      const v=i*18;
+      if(tint.getZ(v)<.5&&tint.getZ(v+1)<.5)continue;
+      const px=(position.getX(v)+position.getX(v+14))*.5;
+      const pz=id*CHUNK_LENGTH+position.getZ(v);
+      if(headlights&&Math.hypot(px-x,pz-z)<145)return true;
+      if(shadow.intersects(px,position.getY(v)-1,pz,12))return true;
+    }
+    return false;
+  }
   updateVisibility(z:number,x:number,camera?:THREE.PerspectiveCamera,heading=this.heading){
     this.heading=heading;
     let min=Infinity,max=-Infinity;for(const id of this.active.keys()){min=Math.min(min,id);max=Math.max(max,id);}
-    this.horizonCutoff.value.set(min*CHUNK_LENGTH-this.origin.z,(max+1)*CHUNK_LENGTH-this.origin.z);
+    this.updateHorizonIndex((min-this.horizonCenter)*CHUNK_LENGTH,(max+1-this.horizonCenter)*CHUNK_LENGTH);
     if(camera){
       camera.updateMatrixWorld();
       const projection=camera.projectionMatrix.elements[0],projectionY=camera.projectionMatrix.elements[5];
@@ -259,7 +286,7 @@ export class WorldStream {
       const terrain=slot.meshes[0];
       terrain.castShadow=this.graphics.shadows==='Ultra'&&nearby;
       this.cullTerrain(slot,terrain.castShadow?undefined:camera);
-      const deckShadow=slot.hasBridge&&nearby;
+      const deckShadow=slot.hasBridge&&nearby&&this.deckInShadow(slot,id,x,z);
       for(const mesh of slot.meshes){if(mesh===slot.meshes[0])continue;this.meshBounds.copy(mesh.geometry.boundingBox!).translate(slot.group.position);
         const caster=(mesh===slot.meshes[5]||mesh===slot.meshes[8])?nearby:(mesh===slot.meshes[2]||mesh===slot.meshes[7])&&deckShadow;
         mesh.visible=mesh.geometry.drawRange.count>0&&(!camera||this.frustum.intersectsBox(this.meshBounds)||caster);
@@ -268,13 +295,17 @@ export class WorldStream {
       slot.scenery.update(distance,x,z-id*CHUNK_LENGTH,camera?this.frustum:undefined,camera?this.cullRevision:undefined,this.heading,id*CHUNK_LENGTH,camera?.position);
     }
   }
-  private updateHorizonIndex(){
+  private updateHorizonIndex(start:number,end:number){
     if(!this.horizonIndices.length)return;
     const indices=this.horizonIndices[detailIndex(this.graphics.distant)];
+    if(this.horizonSource===indices&&this.horizonStart===start&&this.horizonEnd===end)return;
+    this.horizonSource=indices;this.horizonStart=start;this.horizonEnd=end;
     if(!this.horizonIndex){this.horizonIndex=new THREE.BufferAttribute(new Uint16Array(this.horizonIndices.at(-1)!.length),1).setUsage(THREE.DynamicDrawUsage);this.horizon.geometry.setIndex(this.horizonIndex);}
-    this.horizonIndex.set(indices);this.horizonIndex.needsUpdate=true;this.horizon.geometry.setDrawRange(0,indices.length);
+    const count=visibleHorizonIndices(this.horizon.geometry.getAttribute('position').array,indices,this.horizonIndex.array as Uint16Array,start,end);
+    this.horizonIndex.clearUpdateRanges();this.horizonIndex.addUpdateRange(0,count);
+    this.horizonIndex.needsUpdate=true;this.horizon.geometry.setDrawRange(0,count);
   }
-  setGraphics(graphics:Graphics) {this.graphics={...graphics};this.updateHorizonIndex();this.sceneryAssets.setGrassDetail(graphics.grass);for(const slot of this.active.values())slot.scenery.invalidate();}
+  setGraphics(graphics:Graphics) {this.graphics={...graphics};this.sceneryAssets.setDetail(graphics.trees,graphics.grass);for(const slot of this.active.values())slot.scenery.invalidate();}
   suspend(){this.suspended=true;if(this.job){this.worker?.terminate();this.worker=undefined;this.job=undefined;}}
   resume(){this.suspended=false;if(!this.worker&&!this.workerFailed)this.startWorker();}
   obstaclesNear(z: number) {
@@ -310,7 +341,7 @@ export class WorldStream {
     this.materials.forEach(material => material.dispose());
     this.sceneryAssets.dispose();
     this.surfaceTextures.dispose();
-    this.horizon.geometry.dispose();this.horizon.material.dispose();this.scene.remove(this.horizon);
+    this.horizon.geometry.dispose();this.scene.remove(this.horizon);
     this.active.clear(); this.pool = []; this.completed = undefined;this.completedHorizon=undefined; this.job = undefined;
   }
 }

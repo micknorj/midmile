@@ -35,6 +35,35 @@ export function regionAt(z: number, seed: number) {
   const ridge = (i: number) => 70 + randomAt(i, seed + 27) * 280;
   return { id, forest: forest(id - 1) * (1 - t) + forest(id) * t, ridge: ridge(id - 1) * (1 - t) + ridge(id) * t };
 }
+
+// Biome boundaries are staggered independently of engineering regions. A band
+// can be as short as 720 m or as long as 3 km. Blend its physical parameters
+// across both sides of the boundary, including on reverse travel.
+const habitats = {
+  meadow:    {relief:.48, outcrop:0, woods:-.12, hardwood:.32},
+  valley:    {relief:.76, outcrop:.08, woods:.04, hardwood:.23},
+  foothills: {relief:.94, outcrop:.2, woods:.09, hardwood:.09},
+  gorge:     {relief:1.14, outcrop:1, woods:-.04, hardwood:.02},
+  mountain:  {relief:1.65, outcrop:.55, woods:0, hardwood:0},
+};
+type Biome = keyof typeof habitats;
+const BAND=1860;
+const boundary=(i:number,seed:number)=>(i-.5)*BAND+(randomAt(i,seed+876)-.5)*1140;
+function habitat(i:number,seed:number):Biome {
+  const pick=randomAt(i,seed+877);
+  return pick<.15?'meadow':pick<.34?'valley':pick<.51?'foothills':pick<.68?'gorge':'mountain';
+}
+export function biomeAt(z:number,seed:number) {
+  let i=Math.floor(z/BAND);
+  if(z>=boundary(i+1,seed))i++;
+  const start=boundary(i,seed),end=boundary(i+1,seed),kind=habitat(i,seed);
+  const before=z-start<end-z;
+  const a=habitats[kind],b=habitats[habitat(i+(before?-1:1),seed)];
+  const t=smooth(.5-Math.min(z-start,end-z)/680);
+  return {kind,start,end,relief:a.relief+(b.relief-a.relief)*t,
+    outcrop:a.outcrop+(b.outcrop-a.outcrop)*t,woods:a.woods+(b.woods-a.woods)*t,
+    hardwood:a.hardwood+(b.hardwood-a.hardwood)*t};
+}
 /** Coarse landscape preview exists independently of road proposals. */
 export function naturalHeight(x: number, z: number, seed: number) {
   const base = baseline(z, seed), offset = x - base.x;
@@ -51,7 +80,15 @@ export function naturalHeight(x: number, z: number, seed: number) {
   const gully = 1-Math.abs(2*spur-1);
   const peak=.5+1.65*crest*crest+.28*secondary*secondary*crest
     +exposed*(.11-.24*gully*gully*gully)*(.4+secondary);
-  return base.y - 2 + regionAt(z, seed).ridge * (1 - Math.exp(-offset * offset / 180000))*(1-uplands+peak*uplands)
+  // Preserve the valley elevation used for road proposals. Beyond the flank,
+  // ridged oblique buttresses break up the long, parallel valley silhouettes.
+  let summit=peak;
+  if(Math.abs(offset)>520){
+    const bio=biomeAt(z,seed);
+    const spine=1-Math.abs(landscapeNoise((x+.44*z)/460,(z-.28*x)/800,seed+218)*2-1);
+    summit+=smooth((Math.abs(offset)-520)/620)*(bio.relief-1)*(.54+peak*.43+spine**3*.88);
+  }
+  return base.y - 2 + regionAt(z, seed).ridge * (1 - Math.exp(-offset * offset / 180000))*(1-uplands+summit*uplands)
     + relief * smooth((Math.abs(offset) - 65) / 270)
     + 2 * Math.sin(x / 150 + z / 230) + 8 * Math.sin(x / 170 + z / 370) * smooth(Math.abs(offset) / 180);
 }
@@ -64,7 +101,7 @@ export function landscapeHeight(x:number,z:number,seed:number){return carveRiver
 export type RouteStyle = 'hillside'|'valley'|'contour'|'bench'|'pass'|'ridge';
 export interface RoadPlan { index:number;seed:number;bend:number;fallback:boolean;attempts:number;style:RouteStyle; }
 type Anchor={offset:number;style:RouteStyle};
-const anchors=new Map<string,Anchor>(),plans=new Map<string,RoadPlan>();
+const anchors=new Map<string,Anchor>(),plans=new Map<string,Alignment>();
 const quintic=(t:number)=>{t=clamp(t);return t*t*t*(t*(t*6-15)+10);};
 function routeAnchor(index:number,seed:number):Anchor {
   const key=`${seed}:${index}`,stored=anchors.get(key);if(stored)return stored;
@@ -100,7 +137,7 @@ function plannedX(z:number,seed:number,bend:number,index:number){
   const t=(z-index*PLAN_LENGTH)/PLAN_LENGTH,a=routeAnchor(index,seed),b=routeAnchor(index+1,seed);
   // Shared geographic anchors retain hillside altitude at joins. C2 curves
   // blend across six kilometres; optional gentle arcs follow the local flank.
-    const mountain=(a.style==='pass'||a.style==='ridge')&&randomAt(index,seed+315)<.55;
+  const mountain=(a.style==='pass'||a.style==='ridge')&&randomAt(index,seed+315)<.55;
   const u=mountain?(t-.27)/.46:t;
   const arc=u>0&&u<1?Math.sin(Math.PI*u)**4*(mountain?1+.22*Math.sin(Math.PI*2*u):1):0;
   return baseline(z,seed).x+a.offset+(b.offset-a.offset)*quintic(t)+bend*arc;
@@ -122,10 +159,104 @@ export function planRoad(index:number,seed:number,rejectAll=false):RoadPlan {
   }
   return {index,seed,bend:0,fallback:true,attempts:4,style};
 }
+interface Survey extends RoadPlan {
+  start:number; end:number; lineX:number; lineSlope:number;
+  arcLength:number; deflection:number; wave:number;
+}
+interface Bend { start:number;length:number;offset:number;lift:number }
+interface Alignment extends Survey { turns:Bend[] }
+
+// A sin³ lobe leaves position, tangent and curvature unchanged at each end.
+// Pick different spans and hands for successive turns. Limit the lateral
+// excursion with local cross-slope surveys before committing the whole arc,
+// avoiding a hard clamp in the middle of a bank or a river crossing.
+function surveyTurns(route:Survey) {
+  const {index,seed,style}=route,origin=index*PLAN_LENGTH,turns:Bend[]=[];
+  const add=(from:number,to:number,first:number)=>{
+    let start=from,hand=randomAt(Math.imul(index,11939)+first*271,seed+904)<.5?-1:1;
+    for(let i=first;to-start>440;i++){
+      const pick=(salt:number)=>randomAt(Math.imul(index,11939)+i*271,seed+salt);
+      const length=Math.min(to-start,525+pick(905)*390);
+      const middle=start+length*.5,kind=biomeAt(middle,seed).kind;
+      const mountain=kind==='gorge'||kind==='mountain'||style==='pass'||style==='ridge';
+      const tight=pick(906)<(mountain ? .53 : kind==='meadow' ? .04 : .15);
+      const curvature=tight ? .0026+.001*pick(907) : .00089+.00059*pick(907);
+      const offset=hand*Math.min(42,curvature*length*length/(3*Math.PI**2));
+      let limit=1;
+      for(let j=1;j<8&&limit>0;j++){
+        const z=start+length*j/8,x=surveyX(z,seed,route),channel=riverChannelAt(z,seed);
+        const dx=offset*Math.sin(Math.PI*j/8)**3;
+        // Include river erosion in both surveys. Limit downhill fill on the
+        // inner bank, where a 9 m drop can require a viaduct. Restore the
+        // normal cut/fill allowance as the river carving tapers out.
+        const ground=(at:number)=>carveRiver(naturalHeight(at,z,seed),at,channel);
+        const rise=ground(x+dx)-ground(x);
+        const margin=Math.min(Math.abs(x-channel.x),Math.abs(x+dx-channel.x))-channel.halfWidth-22;
+        const allowance=rise<0?8+6*smooth((margin-55)/55):14;
+        limit=Math.min(limit,smooth(margin/55),allowance/Math.max(1,Math.abs(rise)));
+      }
+      if(limit>.05)turns.push({start,length,offset:offset*limit,lift:(2*pick(908)-1)*.002*length*limit});
+      if(pick(909)>.25)hand=-hand;
+      start+=length;
+    }
+  };
+  add(origin+115,route.start-60,0);
+  add(route.end+80,origin+PLAN_LENGTH-105,10);
+  return turns;
+}
+function turnAt(z:number,route:Alignment){
+  for(const turn of route.turns){
+    if(z<turn.start)break;
+    if(z<turn.start+turn.length)return turn;
+  }
+}
+function alignment(index:number,seed:number):Alignment {
+  const key=`${seed}:${index}`;
+  const cached=plans.get(key);
+  if(cached)return cached;
+  const plan=planRoad(index,seed);
+  const sample=(offset:number)=>randomAt(index,seed+offset);
+  // Interpolate a real tangent between two course survey stations. Smooth
+  // transitions return to the original alignment with zero first/second
+  // derivatives, leaving a long straight on which to open the throttle.
+  const start=index*PLAN_LENGTH+3470+sample(881)*950;
+  const end=start+410+sample(882)*480;
+  const lineX=plannedX(start,seed,plan.bend,index);
+  const lineSlope=(plannedX(end,seed,plan.bend,index)-lineX)/(end-start);
+  const arcLength=1760+sample(883)*880;
+  const deflection=(sample(884)<.5?-1:1)*(.65+sample(885)*.35)*Math.min(32,arcLength**2/174000);
+  const survey={...plan,start,end,lineX,lineSlope,arcLength,deflection,wave:1.3*sample(886)-.65};
+  const route={...survey,turns:surveyTurns(survey)};
+  plans.set(key,route);
+  if(plans.size>128)plans.delete(plans.keys().next().value!);
+  return route;
+}
+export function straightaway(index:number,seed:number){
+  const {start,end}=alignment(index,seed);
+  return {start,end};
+}
+function surveyX(z:number,seed:number,route:Survey){
+  const index=route.index;
+  const distance=Math.max(route.start-z,z-route.end);
+  const line=route.lineX+(z-route.start)*route.lineSlope;
+  if(distance<=0)return line;
+  const x=plannedX(z,seed,route.bend,index);
+  const sweep=distance<650?line+(x-line)*quintic(distance/650):x;
+  const phase=(z-index*PLAN_LENGTH)/route.arcLength;
+  // A pair of linked turns, with independent length, hand and amplitude.
+  // sin^3 has zero position, slope and curvature at each region boundary.
+  const bend=phase<1?Math.sin(phase*Math.PI*2):0;
+  // A turn crossing the region join avoids always starting at an inflection.
+  // The end of the preceding tangent is at least 690 m from this station.
+  const station=Math.round(z/PLAN_LENGTH),u=(z-station*PLAN_LENGTH)/640;
+  const join=Math.abs(u)<1?(randomAt(station,seed+887)<.5?-1:1)*
+    (76+70*randomAt(station,seed+888))*u*u*(1-u*u)**3:0;
+  return sweep+route.deflection*bend*bend*bend+join;
+}
 function horizontalPoint(z:number,seed:number){
-  const index=Math.floor(z/PLAN_LENGTH),key=`${seed}:${index}`;let plan=plans.get(key);
-  if(!plan){plan=planRoad(index,seed);plans.set(key,plan);if(plans.size>128)plans.delete(plans.keys().next().value!);}
-  return plannedX(z,seed,plan.bend,index);
+  const route=alignment(Math.floor(z/PLAN_LENGTH),seed),turn=turnAt(z,route);
+  const x=surveyX(z,seed,route);
+  return turn?x+turn.offset*Math.sin(Math.PI*(z-turn.start)/turn.length)**3:x;
 }
 // A bounded uniform cubic B-spline follows the proposed terrain profile. It
 // smooths local elevation noise with C2 crest/sag curves, not a flat road or
@@ -134,7 +265,14 @@ const heights=new Map<string,number>(),limitedHeights=new Map<string,number>();
 const PROFILE_STEP=800;
 function rawProfileHeight(station:number,seed:number){
   const key=`${seed}:${station}`;let height=heights.get(key);
-  if(height===undefined){const z=station*PROFILE_STEP;height=naturalHeight(horizontalPoint(z,seed),z,seed)+2;heights.set(key,height);if(heights.size>512)heights.delete(heights.keys().next().value!);}
+  if(height===undefined){
+    // Survey the long profile before local banked turns. A switch in
+    // steering direction must not pull the road up a neighbouring cliff.
+    const z=station*PROFILE_STEP,route=alignment(Math.floor(z/PLAN_LENGTH),seed);
+    height=naturalHeight(surveyX(z,seed,route),z,seed)+2;
+    heights.set(key,height);
+    if(heights.size>512)heights.delete(heights.keys().next().value!);
+  }
   return height;
 }
 function profileHeight(station:number,seed:number){
@@ -149,7 +287,12 @@ function profileHeight(station:number,seed:number){
 function basePoint(z:number,seed:number){
   const u=z/PROFILE_STEP,i=Math.floor(u),t=u-i,t2=t*t,t3=t2*t;
   const y=((1-t)**3*profileHeight(i-1,seed)+(3*t3-6*t2+4)*profileHeight(i,seed)+(-3*t3+3*t2+3*t+1)*profileHeight(i+1,seed)+t3*profileHeight(i+2,seed))/6;
-  return {x:horizontalPoint(z,seed),y};
+  const index=Math.floor(z/PLAN_LENGTH),route=alignment(index,seed);
+  const phase=(z-index*PLAN_LENGTH)/route.arcLength;
+  const roll=phase<1?Math.sin(phase*Math.PI*2):0;
+  const turn=turnAt(z,route);
+  const lobe=turn?Math.sin(Math.PI*(z-turn.start)/turn.length)**3:0;
+  return {x:surveyX(z,seed,route)+(turn?turn.offset*lobe:0),y:y+route.wave*roll*roll*roll+(turn?turn.lift*lobe:0)};
 }
 export interface TunnelPlan {start:number;end:number;center:number;cutStart:number;cutEnd:number;depth:number;}
 const tunnels=new Map<string,TunnelPlan|undefined>();
@@ -198,7 +341,8 @@ const roadSamples=new Map<string,ReturnType<typeof sampleRoad>>();
 function sampleRoad(z:number,seed:number){
   const p = point(z, seed), a = point(z - .5, seed), b = point(z + .5, seed);
   const dx = b.x - a.x, grade = b.y - a.y, curvature = (b.x - 2 * p.x + a.x) * 4 / (1 + dx * dx) ** 1.5;
-  return { ...p, z, dx, grade, heading: Math.atan(dx), curvature, bank: clamp(curvature * 55, -.045, .045) };
+  // Positive curvature turns toward +X, so the outside (-X) shoulder rises.
+  return { ...p, z, dx, grade, heading: Math.atan(dx), curvature, bank: clamp(-curvature * 49, -.052, .052) };
 }
 export function roadAt(z:number,seed:number){
   // Reuse shared mesh/normal stations; continuous tire/recovery queries should
@@ -300,10 +444,13 @@ export function viaductsIn(index:number,seed:number){
   return Math.min(centre,p.y-ground(p.x-5),p.y-ground(p.x+5));
  };
  const depth=(z:number)=>{if(sampled.has(z))return sampled.get(z)!;const value=rawDepth(z);sampled.set(z,value);return value;};
- for(let z=start+100;z<start+REGION_LENGTH;z+=200){
-  if(values.some(v=>z>=v.start&&z<=v.end)||depth(z)<9)continue;
+ // Own each span by its midpoint, even if its deepest support lies in the
+ // adjoining region. Shallow dips take a battered earth fill instead.
+ for(let z=start-1100;z<start+REGION_LENGTH+1200;z+=200){
+  if(values.some(v=>z>=v.start&&z<=v.end)||depth(z)<12)continue;
   let lo=z,hi=z;while(z-lo<2400&&depth(lo)>2)lo-=20;while(hi-z<2400&&depth(hi)>2)hi+=20;
   if(hi-lo<60||hi-lo>2400||depth(lo)>2||depth(hi)>2)continue;
+  if(Math.floor((lo+hi)/(2*REGION_LENGTH))!==index)continue;
   values.push({start:lo,end:hi,depth:depth(z)});
  }
  values.sort((a,b)=>a.start-b.start);
@@ -327,13 +474,34 @@ export function bridgeAt(z:number,seed:number){
  if(!Number.isInteger(z*2))return sampleBridge(z,seed);
  const key=`${seed}:${z}`;let bridge=bridgeSamples.get(key);if(!bridge){bridge=sampleBridge(z,seed);bridgeSamples.set(key,bridge);if(bridgeSamples.size>2048)bridgeSamples.delete(bridgeSamples.keys().next().value!);}return bridge;
 }
+
+/** Left-closed sections align both axle sounds and asphalt seams with the
+ * five-metre road mesh. Absorb short end pieces into the preceding section. */
+export function deckSection(z:number,span:ReturnType<typeof bridgeAt>){
+  if(!span.active||z>=span.end)return undefined;
+  const length=5*ROAD_STEP;
+  const index=Math.floor((z-span.start)/length);
+  const last=Math.max(0,Math.floor((span.end-span.start-2*ROAD_STEP)/length));
+  return span.start+Math.min(index,last)*length;
+}
 /** Slabs continue into their buried abutments; not an extra span over open ground. */
 export function deckAt(z:number,seed:number){const b=bridgeAt(z,seed);return b.eligible&&z>=b.start-10&&z<=b.end+10;}
 export function terrainHeight(x: number, z: number, seed: number): number {
   const road=roadAt(z,seed),distance=Math.abs(x-road.x),river=riverChannelAt(z,seed);
   // Shape the valley first. Applying a broad river carve after construction
   // pulled the first roadside column down into an almost vertical soil wall.
-  const raw=carveRiver(naturalHeight(x,z,seed),x,river),level=road.y+(x-road.x)*road.bank-.018*distance;
+  let natural=naturalHeight(x,z,seed);
+  if(distance>38&&distance<490){
+    const rock=biomeAt(z,seed).outcrop;
+    const side=Math.sign(x-road.x);
+    const spur=landscapeNoise((x+z*.22)/160,(z-x*.34)/235,seed+219);
+    // Isolated outcrops with real parallax, on a different side of each
+    // valley as the aspect changes. Grade back to natural ground at both ends.
+    const aspect=landscapeNoise(side*7,z/520,seed+220);
+    natural+=rock*smooth((distance-38)/86)*(1-smooth((distance-160)/330))*
+      (24+132*spur)*smooth((aspect-.12)/.5);
+  }
+  const raw=carveRiver(natural,x,river),level=road.y+(x-road.x)*road.bank-.018*distance;
   const depth=level-raw,uphill=depth<0;
   const cutReach=clamp(16+Math.max(0,-depth)*.9,16,44);
   const fillReach=clamp(36+Math.max(0,depth)*1.2,36,60);
@@ -341,7 +509,16 @@ export function terrainHeight(x: number, z: number, seed: number): number {
   // Outside the bounded construction envelope, bridge/tunnel planning cannot
   // affect the result. Distant vertices and cold off-road probes need no scan.
   if(gradeBlend===0)return raw;
-  const bridge=bridgeAt(z,seed),deckGap=bridge.active?smooth(Math.min(z-bridge.start,bridge.end-z)/20):0;
+  const bridge=bridgeAt(z,seed);
+  // A viaduct can run into a river span. Their internal join is not an
+  // abutment: retain the valley floor beneath the whole supported deck.
+  let deckGap=0;
+  if(bridge.active){
+    let left=z-bridge.start,right=bridge.end-z;
+    if(left<20&&bridgeAt(bridge.start-ROAD_STEP/2,seed).active)left=20;
+    if(right<20&&bridgeAt(bridge.end+ROAD_STEP/2,seed).active)right=20;
+    deckGap=smooth(Math.min(left,right)/20);
+  }
   // Preserve the actual channel and a feathered shore, rather than allowing
   // engineered fill to bury water. Unsupported bank approaches are bridges.
   const channel=1-smooth((Math.abs(x-river.x)-river.halfWidth*1.15)/12);

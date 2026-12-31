@@ -1,4 +1,4 @@
-rimmile nature recording provenance — verified 2026-10-13
+Midmile nature recording provenance — verified 2026-10-13
 
 Crickets At Night - Clean sound by Defelozedd94
 https://freesound.org/people/Defelozedd94/sounds/522298/
@@ -11,5 +11,8 @@ https://creativecommons.org/publicdomain/zero/1.0/legalcode
 CC0 permits reproduction, modification and redistribution, including commercial use.
 The author and source are recorded here voluntarily; no engine recording is included.
 
-rimmile uses a mono 40-second excerpt with short endpoint fades, encoded as MP3.
-Exact download URL, source/runtime SHA-256 hashes and processing are in nature-sources.json.
+Midmile uses a mono 40-second excerpt with short endpoint fades, encoded as MP3.
+The remaster uses the original CC0 preview with low-frequency filtering, softened
+highs and a 128 kbit/s encode. The player blends the loop across 1.2 seconds.
+See assets/audio/sources.json (nature-sources.json in the distribution) for
+the original download, source and runtime hashes, and processing recipe.

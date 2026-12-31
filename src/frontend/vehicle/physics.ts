@@ -2,7 +2,7 @@ import type {DriveInput} from '../input/keyboard';
 import {clamp,smooth,landscapeNoise,nearestRoad,bridgeAt,roadAt,roadSurface,ROAD_HALF_WIDTH,tunnelAt} from '../world/road';
 import {surfaceHeight,waterDepth,vehicleSubmerged,tunnelRoofHeight,bridgeCeiling} from '../world/surface';
 import {VEHICLE} from './config';
-import {DEFAULT_BODY,penetration,type Obstacle} from './collider';
+import {DEFAULT_BODY,obstacleGrid,penetration,type Obstacle} from './collider';
 import {Drivetrain} from './drivetrain';
 import {tunnelCeiling} from '../world/tunnels';
 import {DEFAULT_HANDLING,handlingFactors,type Handling} from './handling';
@@ -33,8 +33,13 @@ export class VehiclePhysics {
   readonly wheelSteer=[0,0,0,0];
   readonly wheelSlip=[0,0,0,0];
   obstacles:readonly(readonly Obstacle[])[]=[];
+  collisionChecks=0;
+  private candidates:number[]=[];
   impacts=0;impactStrength=0;impactMaterial='stone';
   private verticalSpeed=0;private pitchSpeed=0;private rollSpeed=0;
+  get riseSpeed(){return this.verticalSpeed;}
+  private horizontalFactor=1;
+  get horizontalTravel(){return this.horizontalFactor;}
   private tireLateral=[0,0,0,0];
   private heights=[0,0,0,0];private previousHeights=[0,0,0,0];
   private wheelsInitialized=false;
@@ -54,12 +59,14 @@ export class VehiclePhysics {
       const p=offset===0?nearest:roadAt(nearest.z+offset,this.seed);
       this.z=p.z+Math.sin(p.heading)*1.7;this.x=p.x-Math.cos(p.heading)*1.7;
       this.heading=p.heading;
-      const blocked=this.obstacles.some(batch=>batch.some(o=>
-        Math.abs(o.z-this.z)<o.halfX+o.halfZ+4 && penetration(this.x,p.y,this.z,p.heading,this.colliders,o)));
+      const blocked=this.obstacles.some(batch=>obstacleGrid(batch)
+        .query(this.x-4,this.z-4,this.x+4,this.z+4,this.candidates)
+        .some(i=>penetration(this.x,p.y,this.z,p.heading,this.colliders,batch[i])));
       if(!blocked)break;
     }
     this.speed=0;this.steer=0;
     this.lateralSpeed=0;this.yawRate=0;this.acceleration=0;this.slip=0;this.braking=false;
+    this.horizontalFactor=1;
     this.verticalSpeed=0;this.pitchSpeed=0;this.rollSpeed=0;this.drivetrain.reset();
     this.wheelAngular.fill(0);this.wheelSteer.fill(0);this.wheelSlip.fill(0);this.tireLateral.fill(0);this.wheelsInitialized=false;
     this.y=roadSurface(this.z,this.seed).y;
@@ -118,13 +125,17 @@ export class VehiclePhysics {
     this.sampleGround();this.suspension(dt);
     const depth=waterDepth(this.x,this.z,this.seed,this.y),velocity=Math.abs(this.speed);
     // Usable keyboard cornering authority, including aero, without full lock at speed.
-    const waterFilm=1-.16*clamp(this.wetness,0,1);
+    const wet=clamp(this.wetness,0,1);
+    const puddle=wet>0?smooth((landscapeNoise(this.x/2.8,this.z/6,this.seed+714)-.52)/.32)*wet*wet:0;
+    const waterFilm=1-.15*wet-.055*puddle;
     const availableCornering=this.surfaceGrip(this.x,this.z)*waterFilm*this.calibration.grip*(D.gravity+(D.downforce[0]+D.downforce[1])*velocity*velocity/D.mass);
     const limit=Math.min(.5,Math.atan(availableCornering*.93*VEHICLE.wheelbase/(velocity*velocity+24)));
-    this.steer+=(input.steer*limit-this.steer)*(1-Math.exp(-(input.steer===0?11:7.5)*dt));
+    const turnRate=input.steer===0?11:4.8+2.7*smooth(velocity/16);
+    this.steer+=(input.steer*limit-this.steer)*(1-Math.exp(-turnRate*dt));
     this.braking=input.brake;
     const throttle=input.throttle&&!input.brake?1:0;
-    let drive=this.drivetrain.step(dt,this.speed,throttle);
+    const traction=!this.submerged&&(this.wheelContact[0]||this.wheelContact[1]||this.wheelContact[2]||this.wheelContact[3]);
+    let drive=this.drivetrain.step(dt,this.speed,throttle,input.boost,this.braking,traction,Math.abs(this.acceleration)<.7);
     if(this.submerged)drive=0;
     const gradeZ=(this.heights[0]+this.heights[1]-this.heights[2]-this.heights[3])/2/VEHICLE.wheelbase;
     const gradeX=(this.heights[0]+this.heights[2]-this.heights[1]-this.heights[3])/2/VEHICLE.track;
@@ -148,10 +159,15 @@ export class VehiclePhysics {
       const longitudinal=this.speed-this.yawRate*rx,lateral=this.lateralSpeed+this.yawRate*rz;
       const u=front?longitudinal*cs+lateral*ss:longitudinal,v=front?lateral*cs-longitudinal*ss:lateral;
       const wx=this.x+c0*rx+s0*wheelZ(i),wz=this.z-s0*rx+c0*wheelZ(i);
-      const surfaceMu=this.surfaceGrip(wx,wz);softGround+=Number(surfaceMu<1)/4;
+      const surfaceMu=this.surfaceGrip(wx,wz);
+      // Progressively trade paved rolling resistance for loose gravel and soil.
+      softGround+=smooth((1.15-surfaceMu)/.37)/4;
       const staticLoad=D.mass*D.gravity*(front?D.frontWeight:1-D.frontWeight)/2,loadRatio=Math.max(.15,this.wheelLoad[i]/staticLoad);
       const mu=surfaceMu*waterFilm*contactTraction*(front?this.calibration.frontGrip:this.calibration.rearGrip)*Math.pow(loadRatio,-.07)/(1+depth*.7);
-      let torque=drive*(front?D.frontDrive:1-D.frontDrive)/2*VEHICLE.wheelRadius;
+      // More front-axle authority while deploying, with the same tyre
+      // friction, wheel slip, traction control and suspension constraints.
+      const electric=this.drivetrain.electricForce;
+      let torque=((drive-electric)*(front?D.frontDrive:1-D.frontDrive)+electric*(front?.68:.32))*.5*VEHICLE.wheelRadius;
       // Individual traction and ABS retain grip on split surfaces/unloaded wheels.
       if(throttle&&Math.abs(this.wheelSlip[i])>.12)torque*=Math.max(.15,.12/Math.abs(this.wheelSlip[i]));
       if(this.braking){
@@ -173,8 +189,9 @@ export class VehiclePhysics {
     }
     let contacts=0;for(let i=0;i<4;i++)contacts+=Number(this.wheelLoad[i]>0)/4;
     const downforce=(D.downforce[0]+D.downforce[1])*velocity*velocity;
-    const resistance=Math.sign(this.speed)*(220*contacts+D.drag*velocity*velocity+downforce*.04+softGround*velocity*110*contacts+depth*velocity*900);
-    const oldSpeed=this.speed,oldHeading=this.heading;
+    const resistance=Math.sign(this.speed)*(220*contacts+D.drag*velocity*velocity+downforce*.04+
+      (softGround*125+wet*3+puddle*10)*velocity*contacts+depth*velocity*900);
+    const oldSpeed=this.speed,oldHeading=this.heading,oldX=this.x,oldZ=this.z;
     this.acceleration=(fx-resistance)/D.mass-D.gravity*gradeZ*terrainNormal*contacts+this.lateralSpeed*this.yawRate;
     this.speed+=this.acceleration*dt;
     this.lateralSpeed+=(fy/D.mass-D.gravity*gradeX*terrainNormal*contacts-this.speed*this.yawRate)*dt;
@@ -204,6 +221,7 @@ export class VehiclePhysics {
     const travelSpeed=Math.hypot(this.speed,this.lateralSpeed);
     const slope=travelSpeed>0?(this.speed*gradeZ+this.lateralSpeed*gradeX)/travelSpeed:0;
     const horizontal=1+contacts*(1/Math.sqrt(1+slope*slope)-1);
+    this.horizontalFactor=horizontal;
     this.distanceTravelled+=travelSpeed*dt;
     this.heading+=this.yawRate*dt;
     const c=Math.cos(this.heading),s=Math.sin(this.heading);
@@ -221,7 +239,7 @@ export class VehiclePhysics {
       }
       if(this.y>allowed){this.y=allowed;this.verticalSpeed=Math.min(0,this.verticalSpeed);this.pitchSpeed*=.5;this.rollSpeed*=.5;}
     }
-    this.resolveCollisions(c,s);
+    this.resolveCollisions(c,s,oldX,oldZ);
     this.sampleGround();
     for(let i=0;i<4;i++){
       const travel=this.heights[i]-this.y+Math.sin(this.pitch)*wheelZ(i)-Math.sin(this.roll)*wheelX(i);
@@ -243,9 +261,11 @@ export class VehiclePhysics {
   // Once the wheels stop supporting the vehicle, rotate around the actual
   // centre of mass. Coordinates use the same heading/pitch/roll order as the mesh.
   private tumble(dt:number){
+    this.horizontalFactor=1;
+    const startX=this.x,startZ=this.z;
     this.tumbling=true;
     this.braking=false;
-    this.drivetrain.step(dt,this.speed,0);
+    this.drivetrain.step(dt,this.speed,0,false,false,false);
     this.wheelLoad.fill(0);this.wheelContact.fill(false);this.wheelSlip.fill(0);
     this.wheelTravel.fill(0);this.tireLateral.fill(0);
     const damping=Math.exp(-(this.submerged?3:.08)*dt);
@@ -330,44 +350,61 @@ export class VehiclePhysics {
         if(closing>2){this.impacts++;this.impactStrength=closing;this.impactMaterial='stone';}
       }
     }
-    this.resolveCollisions(c,s);
+    this.resolveCollisions(c,s,startX,startZ);
     if(this.grounded&&cr>.89&&cp>.89&&Math.abs(this.rollSpeed)<2&&Math.abs(this.pitchSpeed)<2){
       this.tumbling=false;this.wheelsInitialized=false;this.sampleGround();
       for(let i=0;i<4;i++)this.previousHeights[i]=this.heights[i];
       this.suspension(0);
     }
   }
-  private resolveCollisions(c:number,s:number){
-    for(let pass=0;pass<3;pass++)for(const batch of this.obstacles)for(const obstacle of batch){
-      if(Math.abs(obstacle.x-this.x)>obstacle.halfX+obstacle.halfZ+4||Math.abs(obstacle.z-this.z)>obstacle.halfX+obstacle.halfZ+4)continue;
-      const contact=penetration(this.x,this.y,this.z,this.heading,this.colliders,obstacle,
-        this.tumbling?this.pitch:0,this.tumbling?this.roll:0);
-      if(!contact)continue;
-      const rx=clamp(contact.x-this.x-s*CENTRE_Z,-2.6,2.6),rz=clamp(contact.z-this.z-c*CENTRE_Z,-2.6,2.6);
-      this.x+=contact.nx*(contact.depth+.001);this.z+=contact.nz*(contact.depth+.001);
-      let vx=s*this.speed+c*this.lateralSpeed,vz=c*this.speed-s*this.lateralSpeed;
-      const lever=rz*contact.nx-rx*contact.nz;
-      // A low edge catches the side of the car below the centre of mass.
-      // Include this arm in the effective mass so rotation costs kinetic energy.
-      const height=this.y+D.centreHeight;
-      const arm=this.tumbling?0:height-clamp(height,obstacle.y,obstacle.y+obstacle.height);
-      const rollArm=arm*(c*contact.nx-s*contact.nz),pitchArm=-arm*(s*contact.nx+c*contact.nz);
-      const normalSpeed=vx*contact.nx+vz*contact.nz+this.yawRate*lever+this.rollSpeed*rollArm+this.pitchSpeed*pitchArm;
-      if(normalSpeed>=0)continue;
-      this.impactStrength=-normalSpeed;this.impactMaterial=obstacle.material??'stone';if(-normalSpeed>.8)this.impacts++;
-      const restitution=-normalSpeed<5?(obstacle.material==='metal'?.015:.03):0;
-      const impulse=-(1+restitution)*normalSpeed/(1/D.mass+lever*lever/D.yawInertia+rollArm*rollArm/D.rollInertia+pitchArm*pitchArm/D.pitchInertia);
-      this.rollSpeed+=impulse*rollArm/D.rollInertia;
-      this.pitchSpeed+=impulse*pitchArm/D.pitchInertia;
-      if(Math.abs(this.rollSpeed)>4||Math.abs(this.pitchSpeed)>4)this.tumbling=true;
-      vx+=impulse/D.mass*contact.nx;vz+=impulse/D.mass*contact.nz;this.yawRate+=impulse/D.yawInertia*lever;
-      const tx=-contact.nz,tz=contact.nx,tangentLever=rz*tx-rx*tz;
-      const tangentSpeed=vx*tx+vz*tz+this.yawRate*tangentLever,friction=obstacle.material==='metal'?.25:obstacle.material==='wood'?.4:.5;
-      const tangentImpulse=clamp(-tangentSpeed/(1/D.mass+tangentLever*tangentLever/D.yawInertia),-friction*impulse,friction*impulse);
-      vx+=tangentImpulse/D.mass*tx;vz+=tangentImpulse/D.mass*tz;this.yawRate+=tangentImpulse/D.yawInertia*tangentLever;
-      // Unsimulated crushing dissipates extreme spin; no visible damage state.
-      this.yawRate=clamp(this.yawRate,-1.8,1.8);
-      this.speed=vx*s+vz*c;this.lateralSpeed=vx*c-vz*s;if(Math.hypot(vx,vz)<.15){this.speed=0;this.lateralSpeed=0;}
+  private resolveCollisions(c:number,s:number,oldX=this.x,oldZ=this.z){
+    this.collisionChecks=0;
+    // Sweep the existing four-metre envelope around the complete compound
+    // chassis, including the roof during a rollover and both substep endpoints.
+    for(let pass=0;pass<3;pass++)for(const batch of this.obstacles){
+      const grid=obstacleGrid(batch);
+      const indices=grid.query(Math.min(oldX,this.x)-4,Math.min(oldZ,this.z)-4,
+        Math.max(oldX,this.x)+4,Math.max(oldZ,this.z)+4,this.candidates);
+      for(let cursor=0;cursor<indices.length;){
+        const index=indices[cursor++],obstacle=batch[index];
+        this.collisionChecks++;
+        if(Math.abs(obstacle.x-this.x)>obstacle.halfX+obstacle.halfZ+4||Math.abs(obstacle.z-this.z)>obstacle.halfX+obstacle.halfZ+4)continue;
+        const contact=penetration(this.x,this.y,this.z,this.heading,this.colliders,obstacle,
+          this.tumbling?this.pitch:0,this.tumbling?this.roll:0);
+        if(!contact)continue;
+        const rx=clamp(contact.x-this.x-s*CENTRE_Z,-2.6,2.6),rz=clamp(contact.z-this.z-c*CENTRE_Z,-2.6,2.6);
+        this.x+=contact.nx*(contact.depth+.001);this.z+=contact.nz*(contact.depth+.001);
+        // Separation may push the chassis into a previously unvisited cell.
+        // Continue the same pass at the next original index, exactly as a scan.
+        grid.query(this.x-4,this.z-4,this.x+4,this.z+4,indices);
+        cursor=0;
+        while(cursor<indices.length&&indices[cursor]<=index)cursor++;
+        let vx=s*this.speed+c*this.lateralSpeed,vz=c*this.speed-s*this.lateralSpeed;
+        const lever=rz*contact.nx-rx*contact.nz;
+        // A low edge catches the side of the car below the centre of mass.
+        // Include this arm in the effective mass so rotation costs kinetic energy.
+        const height=this.y+D.centreHeight;
+        const arm=this.tumbling?0:height-clamp(height,obstacle.y,obstacle.y+obstacle.height);
+        const rollArm=arm*(c*contact.nx-s*contact.nz),pitchArm=-arm*(s*contact.nx+c*contact.nz);
+        const normalSpeed=vx*contact.nx+vz*contact.nz+this.yawRate*lever+this.rollSpeed*rollArm+this.pitchSpeed*pitchArm;
+        if(normalSpeed>=0)continue;
+        this.impactStrength=-normalSpeed;this.impactMaterial=obstacle.material??'stone';if(-normalSpeed>.8)this.impacts++;
+        const restitution=-normalSpeed<5?(obstacle.material==='metal'?.015:.03):0;
+        const impulse=-(1+restitution)*normalSpeed/(1/D.mass+lever*lever/D.yawInertia+rollArm*rollArm/D.rollInertia+pitchArm*pitchArm/D.pitchInertia);
+        this.rollSpeed+=impulse*rollArm/D.rollInertia;
+        this.pitchSpeed+=impulse*pitchArm/D.pitchInertia;
+        if(Math.abs(this.rollSpeed)>4||Math.abs(this.pitchSpeed)>4)this.tumbling=true;
+        vx+=impulse/D.mass*contact.nx;vz+=impulse/D.mass*contact.nz;this.yawRate+=impulse/D.yawInertia*lever;
+        const tx=-contact.nz,tz=contact.nx,tangentLever=rz*tx-rx*tz;
+        const tangentSpeed=vx*tx+vz*tz+this.yawRate*tangentLever;
+        const grazing=!this.tumbling&&Math.abs(tangentSpeed)>4*Math.abs(normalSpeed);
+        const friction=obstacle.material==='metal'?(grazing?.12:.25):obstacle.material==='wood'?.4:.5;
+        const tangentImpulse=clamp(-tangentSpeed/(1/D.mass+tangentLever*tangentLever/D.yawInertia),-friction*impulse,friction*impulse);
+        vx+=tangentImpulse/D.mass*tx;vz+=tangentImpulse/D.mass*tz;this.yawRate+=tangentImpulse/D.yawInertia*tangentLever;
+        // Unsimulated crushing dissipates extreme spin; no visible damage state.
+        this.yawRate=clamp(this.yawRate,-1.8,1.8);
+        this.speed=vx*s+vz*c;this.lateralSpeed=vx*c-vz*s;if(Math.hypot(vx,vz)<.15){this.speed=0;this.lateralSpeed=0;}
+      }
     }
   }
   placeOnRoad(z:number){this.z=z;this.x=roadAt(z,this.seed).x;this.recover();}

@@ -4,7 +4,7 @@ import { grassArtwork, grassCards, grassTuft, setGrassDetail } from './grass';
 import type { Detail } from '../rendering/graphics';
 import { INSTANCE_CAPACITY, SCENERY_KINDS, type SceneryData, type SceneryKind } from './scenery';
 import { plantWind, surfaceMaterial, vegetationMaterial, WorldUniforms } from '../rendering/world-materials';
-import { TREE_KINDS, treeHeroDistance, treeMiddleDistance, type TreeKind } from './tree-config';
+import { TREE_KINDS, TREE_BANDS, GRASS_BANDS, bandIndex, treeHeroDistance, treeMiddleDistance, type TreeKind } from './tree-config';
 import { plantClusters,type PlantCluster } from './spatial';
 import { foliageTexture, treeGeometry, treeWind, impostorGeometry, impostorMaterial, loadTreeAtlas, plantFade } from './tree-assets';
 import type { SurfaceTextures } from '../rendering/surface-textures';
@@ -57,11 +57,22 @@ export class SceneryAssets {
   readonly materials: Record<SceneryKind, THREE.MeshStandardMaterial>;
   readonly middleMaterials: Record<TreeKind, THREE.MeshStandardMaterial|THREE.MeshLambertMaterial>;
   readonly middleGrass=grassCards();
-  setGrassDetail(detail: Detail) { setGrassDetail(this.geometries.grass, detail); }
+  setDetail(trees: Detail, grass: Detail) {
+    setGrassDetail(this.geometries.grass, grass);
+    for(const kind of TREE_KINDS) for(const geometry of [this.geometries[kind],this.middleTrees[kind]]){
+      const count=trees==='Low'||trees==='Medium'?geometry.userData.economyCount:geometry.index!.count;
+      geometry.setDrawRange(0,count);
+    }
+  }
   readonly grassArt=grassArtwork();
   readonly middleGrassMaterial:THREE.MeshStandardMaterial;
   readonly plantDepth: THREE.MeshDepthMaterial;
-  readonly shadowMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  // WebGLShadowMap copies map, alphaTest and side from the proxy's visible
+  // material onto its custom depth material on every light pass.
+  readonly shadowMaterial = new THREE.MeshBasicMaterial({
+    colorWrite:false,depthWrite:false,map:this.foliage,alphaTest:.35,side:THREE.DoubleSide
+  });
+  readonly rockShadowMaterial = new THREE.MeshBasicMaterial({colorWrite:false,depthWrite:false});
   constructor(readonly state = new WorldUniforms(), textures?: SurfaceTextures, diffuseMiddle=true,maxTextureSize=2048) {
 
     this.atlasResource=loadTreeAtlas(maxTextureSize);this.atlas=this.atlasResource.texture;this.ready=this.atlasResource.ready;
@@ -75,7 +86,9 @@ export class SceneryAssets {
       const tree = TREE_KINDS.includes(kind as TreeKind);
       return [kind, new THREE.MeshStandardMaterial({ color: colors[kind], roughness: kind === 'reflector' ? .3 : .95, vertexColors: tree, map: tree ? this.foliage : null, alphaTest: tree ? .35 : 0, alphaToCoverage: tree, side: tree || kind === 'grass' ? THREE.DoubleSide : THREE.FrontSide })];
     })) as Record<SceneryKind, THREE.MeshStandardMaterial>;
-    this.materials.rail.metalness=.72;this.materials.rail.roughness=.5;
+    this.materials.rail.color.setHex(0xa0a2a1);
+    this.materials.rail.metalness=.52;this.materials.rail.roughness=.52;
+    surfaceMaterial(this.materials.rail,'rail',state);
     this.materials.reflector.vertexColors=true;
     this.materials.reflector.color.set(0xffffff);
     surfaceMaterial(this.materials.reflector,'reflector',state);
@@ -90,15 +103,17 @@ export class SceneryAssets {
     }):this.materials[kind].clone(),state),state,1)])) as typeof this.middleMaterials;
     for(const kind of TREE_KINDS)vegetationMaterial(this.middleMaterials[kind],state);
     for (const kind of TREE_KINDS) vegetationMaterial(plantFade(treeWind(this.materials[kind],state),state,0),state);
-    this.middleGrassMaterial=vegetationMaterial(plantFade(plantWind(new THREE.MeshStandardMaterial({roughness:.95,map:this.grassArt,alphaTest:.12,alphaToCoverage:true,side:THREE.DoubleSide}),state),state,1,true),state,false);
-    vegetationMaterial(plantFade(plantWind(this.materials.grass,state),state,0,true),state,false);
+    this.middleGrassMaterial=vegetationMaterial(plantFade(plantWind(new THREE.MeshStandardMaterial({roughness:.95,map:this.grassArt,alphaTest:.12,alphaToCoverage:true,side:THREE.DoubleSide}),state,true),state,1,true),state,'grass');
+    vegetationMaterial(plantFade(plantWind(this.materials.grass,state,true),state,0,true),state,'grass');
     surfaceMaterial(this.materials.rock, 'rock', state, textures);
     surfaceMaterial(this.materials.concrete, 'concrete', state);
     // The PCF sampler reads the depth attachment directly. Skip packing and
     // writing unused RGBA depth on the high-coverage forest passes.
-    this.plantDepth = treeWind(new THREE.MeshDepthMaterial({colorWrite:false}), state);
+    this.plantDepth = treeWind(new THREE.MeshDepthMaterial({
+      colorWrite:false,map:this.foliage,alphaTest:this.shadowMaterial.alphaTest,side:THREE.DoubleSide
+    }), state);
   }
-  dispose() { this.atlasResource.cancel(); this.grassArt.dispose(); this.middleGrass.dispose(); this.middleGrassMaterial.dispose(); this.shadowMaterial.dispose(); this.plantDepth.dispose(); this.impostors.dispose(); this.foliage.dispose(); this.atlas.dispose(); new Set([...Object.values(this.geometries), ...Object.values(this.farTrees), ...Object.values(this.middleTrees)]).forEach(geometry => geometry.dispose()); [...Object.values(this.materials),...Object.values(this.middleMaterials)].forEach(material => material.dispose()); }
+  dispose() { this.atlasResource.cancel(); this.grassArt.dispose(); this.middleGrass.dispose(); this.middleGrassMaterial.dispose(); this.shadowMaterial.dispose(); this.rockShadowMaterial.dispose(); this.plantDepth.dispose(); this.impostors.dispose(); this.foliage.dispose(); this.atlas.dispose(); new Set([...Object.values(this.geometries), ...Object.values(this.farTrees), ...Object.values(this.middleTrees)]).forEach(geometry => geometry.dispose()); [...Object.values(this.materials),...Object.values(this.middleMaterials)].forEach(material => material.dispose()); }
 }
 export class ScenerySlot {
   readonly group = new THREE.Group();
@@ -152,7 +167,7 @@ export class ScenerySlot {
     this.middleTrees = Object.fromEntries(TREE_KINDS.map(kind => [kind, make(kind, assets.middleTrees[kind],assets.middleMaterials[kind]) as THREE.InstancedMesh])) as typeof this.middleTrees;
     const shadow = (kind: TreeKind | 'rock') => {
       const geometry = kind === 'rock' ? assets.geometries.rock : assets.middleTrees[kind];
-      const object = new THREE.InstancedMesh(geometry, assets.shadowMaterial, INSTANCE_CAPACITY[kind]);
+      const object = new THREE.InstancedMesh(geometry, kind==='rock'?assets.rockShadowMaterial:assets.shadowMaterial, INSTANCE_CAPACITY[kind]);
       object.castShadow = true; object.count = 0; object.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       // The orthographic pass draws all candidates. The two projectors
       // only need the prefix inside their beams. Skip the colour pass.
@@ -209,7 +224,8 @@ export class ScenerySlot {
     if(!this.data)return;
     const nearShadow=distance<100+Math.max(135,this.assets.state.shadow.reach);
     for(const kind of SCENERY_KINDS){const mesh=this.batches[kind];mesh.visible=mesh.count>0;mesh.castShadow=nearShadow&&(kind==='rail'||kind==='concrete'||kind==='post');}
-    const scale=this.assets.state.lodScale.value*this.assets.state.treeDetail.value;const grassBudget=this.assets.state.grassDetail.value;
+    const budget=this.assets.state.treeDetail.value,scale=this.assets.state.lodScale.value*budget;
+    const trees=TREE_BANDS[bandIndex(budget)],grass=GRASS_BANDS[bandIndex(this.assets.state.grassDetail.value)];
     const base=this.group.parent!.position;
     const eyeX=eye?eye.x-base.x:carX,eyeZ=eye?eye.z-base.z:localCarZ;
     const moved=Math.hypot(eyeX-this.visibilityX,eyeZ-this.visibilityZ)>4;
@@ -238,24 +254,26 @@ export class ScenerySlot {
         for(const cluster of this.clusters[kind]){
           const visibility=clusterVisibility(cluster);
           if(!visibility){if(tree)this.culled+=cluster.indices.length;continue;}
-          if(kind==='grass'&&Math.hypot(cluster.x-carX,cluster.z-localCarZ)-cluster.radius>(180*grassBudget+60))continue;
-          const farOnly=tree&&Math.hypot(cluster.x-eyeX,cluster.z-eyeZ)-cluster.radius>420*this.assets.state.treeDetail.value+60;
+          const nearest=Math.hypot(cluster.x-eyeX,cluster.z-eyeZ)-cluster.radius;
+          if(kind==='grass'&&nearest>grass.limit+4)continue;
+          if(tree&&nearest>trees.limit+4){this.culled+=cluster.indices.length;continue;}
+          const farOnly=tree&&nearest>420*trees.middle+trees.farFade+6;
           for(const index of cluster.indices){
             const i=index*7;
             if(visibility===1&&!plantVisible(values,i)){if(tree)this.culled++;continue;}
             if(farOnly){this.copyMatrix(far!,kind,index);continue;}
             const d=Math.hypot(values[i]-eyeX,values[i+2]-eyeZ);
-            if(kind==='grass'&&d>(180*grassBudget+60))continue;
+            if(kind==='grass'&&d>grass.limit+4)continue;
             // Low gravel and shore stones disappear into the ground below
             // one projected pixel. Leave solid boulders and shadow bounds alone.
             if(kind==='rock'&&values[i+4]<.4&&d>60+600*values[i+4]*this.assets.state.lodScale.value)continue;
             if(tree){
               const hero=treeHeroDistance(values[i+4],this.assets.state.lodScale.value,this.assets.state.treeDetail.value),reach=treeMiddleDistance(values[i+4],this.assets.state.lodScale.value,this.assets.state.treeDetail.value);
-              if(d<hero+32)this.copyMatrix(near,kind,index);
-              if(d>hero-7&&d<reach+60)this.copyMatrix(middle!,kind,index);
-              if(d>reach-15)this.copyMatrix(far!,kind,index);
+              if(d<hero+trees.nearFade+6)this.copyMatrix(near,kind,index);
+              if(d>hero-6&&d<reach+trees.farFade+6)this.copyMatrix(middle!,kind,index);
+              if(d>reach-6)this.copyMatrix(far!,kind,index);
             }else if(kind==='grass'){
-              if(d<50*grassBudget+31)this.copyMatrix(near,kind,index);
+              if(d<grass.hero+grass.nearFade+5)this.copyMatrix(near,kind,index);
               this.copyMatrix(middle!,kind,index);
             }else this.copyMatrix(near,kind,index);
           }

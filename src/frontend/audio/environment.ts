@@ -3,7 +3,13 @@ import {assetUrl} from '../assets';
 import {regionAt,riverChannelAt,landscapeNoise} from '../world/road';
 import type {VehiclePhysics} from '../vehicle/physics';
 import {smooth} from './automation';
-import {rainLoops,thunderOffsets} from './weather-recordings';
+import {cricketLoop,rainLoops,thunderOffsets} from './weather-recordings';
+/** Looking along +Z, listener right is local -X. */
+export function riverPan(dx:number,dz:number,heading:number,distance:number){
+  const right=dz*Math.sin(heading)-dx*Math.cos(heading);
+  return Math.max(-1,Math.min(1,right/Math.max(20,distance)));
+}
+
 /** Persistent habitat graph with independently optional local recordings. */
 export class EnvironmentAudio {
   readonly ready:Promise<void>;
@@ -11,6 +17,7 @@ export class EnvironmentAudio {
   private sources:(AudioBufferSourceNode|OscillatorNode)[]=[];
   private rain:GainNode;
   private patter?:GainNode;
+  private rainFallback=false;
   private rolls?:{buffer:AudioBuffer;offsets:number[];index:number;source:AudioBufferSourceNode};
   private thunder:GainNode;
   private thunderLevel:GainNode;
@@ -22,6 +29,7 @@ export class EnvironmentAudio {
   private owlPan:StereoPannerNode;
   private cricketGain?:GainNode;private cricketPan?:StereoPannerNode;
   private request=new AbortController();private disposed=false;
+  private budgetStarted=false;
   private recordingFrames=0;
   private streams:{gain:GainNode;pan:StereoPannerNode;offset:number}[]=[];
   constructor(private ctx:BaseAudioContext,destination:AudioNode){
@@ -48,7 +56,6 @@ export class EnvironmentAudio {
     }
     this.owl=gain();const owlPan=this.owlPan=ctx.createStereoPanner();owlPan.pan.value=-.6;owlPan.connect(filter(this.owl,'lowpass',850));this.nodes.push(owlPan);
     this.owlPitch=ctx.createOscillator();this.owlPitch.type='triangle';this.owlPitch.frequency.value=410;this.owlPitch.connect(owlPan);this.owlPitch.start();this.sources.push(this.owlPitch);
-    const timeout=setTimeout(()=>this.request.abort(),8000);
     this.ready=Promise.all([
       this.loadRecording('audio/night-crickets.mp3',buffer=>this.startCrickets(destination,buffer),()=>{
         this.insects=gain();
@@ -65,25 +72,34 @@ export class EnvironmentAudio {
           source.connect(index?this.patter!:this.rain);
           source.start(0,start);this.sources.push(source);
         });
-      },()=>weather.connect(filter(this.rain,'bandpass',1650,.42))),
+      },()=>{this.rainFallback=true;weather.connect(filter(this.rain,'bandpass',1650,.42));}),
       this.loadRecording('audio/thunder.mp3',buffer=>{
         this.rolls={buffer,offsets:thunderOffsets(buffer),index:0,source:ctx.createBufferSource()};
       },()=>weather.connect(this.thunderFilter))
-    ]).then(()=>{}).finally(()=>clearTimeout(timeout));
+    ]).then(()=>{});
+  }
+  beginPlayback(){
+    // Start the grace period at first playback. World preparation and shader
+    // compilation can outlast a slow download, especially on first Drive.
+    if(this.budgetStarted||this.disposed)return;
+    this.budgetStarted=true;
+    const timeout=setTimeout(()=>this.request.abort(),15000);
+    void this.ready.finally(()=>clearTimeout(timeout));
   }
   private async loadRecording(id:string,play:(buffer:AudioBuffer)=>void,fallback:()=>void){
     try{
-      const response=await fetch(assetUrl(id),{signal:this.request.signal});
+      const response=await fetch(assetUrl(id),{signal:this.request.signal,credentials:'omit',priority:'low'});
       if(!response.ok)throw new Error('Ambience unavailable');const bytes=await response.arrayBuffer();if(this.disposed)return;
       const buffer=await this.ctx.decodeAudioData(bytes);if(this.disposed)return;
       play(buffer);
     }catch{if(!this.disposed)fallback();}
   }
   private startCrickets(destination:AudioNode,buffer:AudioBuffer){
+      const loop=cricketLoop(buffer);
       const pan=this.cricketPan=this.ctx.createStereoPanner();pan.connect(destination);
       const gain=this.cricketGain=this.ctx.createGain();gain.gain.value=0;gain.connect(pan);
       const filter=this.ctx.createBiquadFilter();filter.type='highpass';filter.frequency.value=170;filter.connect(gain);
-      const source=this.ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.connect(filter);source.start();
+      const source=this.ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.loopStart=loop.start;source.loopEnd=loop.end;source.connect(filter);source.start(0,loop.start);
       this.nodes.push(pan,gain,filter);this.sources.push(source);this.recordingFrames=buffer.length;
   }
   private updateThunder(time:number,heading:number,outdoor:number,conditions?:Conditions){
@@ -120,7 +136,7 @@ export class EnvironmentAudio {
       source.connect(this.thunderFilter);
       cutoff.setValueAtTime(700+4900*near*near,start);
       level.setValueAtTime(0,start);
-      level.linearRampToValueAtTime(.78*near,start+.003);
+      level.linearRampToValueAtTime(.87*near,start+.003);
       source.start(start,rolls.offsets[rolls.index++%rolls.offsets.length],7);
       return;
     }
@@ -157,9 +173,9 @@ export class EnvironmentAudio {
     this.updateThunder(time,car.heading,outdoor,conditions);
     if(this.patter){
       const swell=Math.sin(time*.111+patch)*.5+Math.sin(time*.163)*.5;
-      smooth(this.rain.gain,rain*(.09+.01*swell+.026*storm)*outdoor,time,.65);
-      smooth(this.patter.gain,rain*(.049-.012*swell+.04*storm+.012*gust)*outdoor,time,.5);
-    }else smooth(this.rain.gain,rain*(.061+.022*gust+.038*storm)*outdoor,time,.4);
+      smooth(this.rain.gain,rain*(.105+.01*swell+.026*storm)*outdoor,time,.65);
+      smooth(this.patter.gain,rain*(.059-.012*swell+.04*storm+.012*gust)*outdoor,time,.5);
+    }else if(this.rainFallback)smooth(this.rain.gain,rain*(.061+.022*gust+.038*storm)*outdoor,time,.4);
     smooth(this.air.gain,(.017*(1-forest*.5)*(.6+gust)+Math.min(.065,(speed/420)**2)*(.82+.32*gust))*outdoor,time,.7);
     smooth(this.leaves.gain,(.015+.032*storm)*forest*(.3+gust)*mask,time,.45);
     for(const stream of this.streams){
@@ -167,13 +183,13 @@ export class EnvironmentAudio {
       const distance=Math.hypot(dx,dz,dy);
       const attenuation=1/(1+(distance/28)**2);
       smooth(stream.gain.gain,.055*attenuation*(.8+.2*Math.sin(time*.73+stream.offset))*(.75+.25*mask)*outdoor,time,.4);
-      smooth(stream.pan.pan,Math.max(-1,Math.min(1,(dx*Math.cos(car.heading)-dz*Math.sin(car.heading))/Math.max(20,distance))),time,.3);
+      smooth(stream.pan.pan,riverPan(dx,dz,car.heading,distance),time,.3);
     }
     const phase=(time+patch*7)%4.8;
     const chirp=phase<.33||phase>.7&&phase<.95?Math.sin(time*43)**2:0;
     if(this.insects)smooth(this.insects.gain,.007*chirp*(.2+forest*.8)*wildlife,time,.008);
     if(this.cricketGain){
-      smooth(this.cricketGain.gain,(.025+.07*forest)*(.8+.2*Math.sin(time*.12+patch))*wildlife,time,.7);
+      smooth(this.cricketGain.gain,(.016+.042*forest)*(.8+.2*Math.sin(time*.12+patch))*wildlife,time,.7);
       smooth(this.cricketPan!.pan,Math.sin(patch*6.283-car.heading)*.35,time,.6);
     }
     const owlPhase=(time+patch*9)%47;

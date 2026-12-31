@@ -1,8 +1,9 @@
 import {mkdir,copyFile,writeFile,readdir,readFile,lstat} from 'node:fs/promises';
 import {dirname,resolve} from 'node:path';
 import {reviewedAssets,retainedGenerations} from './asset-manifest.mjs';
-const {manifest,entries,revision}=await reviewedAssets();
-const retained=await retainedGenerations({manifest,entries});
+const current=await reviewedAssets();
+const {manifest,entries,revision}=current;
+const retained=await retainedGenerations(current);
 const output=resolve('dist/cloudflare');
 for(const directory of [dirname(output),output]){
  const info=await lstat(directory).catch(error=>{if(error.code!=='ENOENT')throw error;});

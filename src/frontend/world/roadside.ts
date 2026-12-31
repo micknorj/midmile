@@ -2,6 +2,43 @@ import {bridgeAt,roadAt,riverChannelAt,smooth,tunnelAt,RAIL_OFFSET} from './road
 import {surfaceHeight} from './surface';
 import {terrainMeshHeight} from './terrain-grid';
 const cache=new Map<string,boolean>();
+
+/** Scale a grass tuft from its rooted height distribution. Most ordinary
+ * blade tips reach about half this scale. Stalks and fronds grow taller. */
+export function vergeHeight(margin:number, cover:number, moisture:number, variation:number, fern:boolean){
+  const shelter=smooth((margin-1.65)/2.25);
+  const short=.14+.06*cover+.055*variation;
+  const tall=.39+.18*cover+.16*variation+.085*moisture;
+  return short+(tall*(fern?1.22:1)-short)*shelter;
+}
+
+// A soft falloff around individual trunks and boulders avoids square fern
+// patches. Each query only considers footprints that intersect its cell.
+export class Understorey {
+  private cells=new Map<number,{x:number;z:number;inner:number;falloff:number}[]>();
+  constructor(private readonly start:number){}
+  add(x:number,z:number,radius:number){
+    const reach=radius+3.2, inner=radius*radius;
+    const bed={x,z,inner,falloff:1/(reach*reach-inner)};
+    for(let i=Math.floor((x-reach)/5);i<=Math.floor((x+reach)/5);i++){
+      for(let j=Math.floor((z-this.start-reach)/5);j<=Math.floor((z-this.start+reach)/5);j++){
+        const key=i*64+j, cells=this.cells.get(key);
+        if(cells)cells.push(bed);else this.cells.set(key,[bed]);
+      }
+    }
+  }
+  cover(x:number,z:number){
+    const beds=this.cells.get(Math.floor(x/5)*64+Math.floor((z-this.start)/5));
+    if(!beds)return 0;
+    let cover=0;
+    for(const b of beds){
+      const d2=(x-b.x)**2+(z-b.z)**2;
+      cover=Math.max(cover,1-smooth((d2-b.inner)*b.falloff));
+    }
+    return cover;
+  }
+}
+
 function hazard(z:number,seed:number,side:number){
  const key=`${seed}:${z}:${side}`;if(cache.has(key))return cache.get(key)!;
  const p=roadAt(z,seed),bridge=bridgeAt(z,seed),river=riverChannelAt(z,seed),edge=p.x+side*14;

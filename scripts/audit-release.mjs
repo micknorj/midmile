@@ -5,7 +5,16 @@ import {reviewedAssets,retainedGenerations,hash} from './asset-manifest.mjs';
 const walk=async dir=>(await Promise.all((await readdir(dir,{withFileTypes:true})).map(e=>e.isDirectory()?walk(path.join(dir,e.name)):path.join(dir,e.name)))).flat();
 const current=await reviewedAssets();
 const {entries,revision}=current;
-const generations=[current,...await retainedGenerations(current)];
+const history=await retainedGenerations({...current,revision:''});
+const generations=[current,...history.filter(g=>g.revision!==revision)];
+// Multiple public URLs can refer to one reviewed on-disk resource. Only the
+// exact source path and hash are approved, including the pinned rollback files.
+const mediaByPath=new Map();
+for(const {entries} of [current,...history])for(const entry of entries){
+ const name=path.relative(process.cwd(),entry.source).replaceAll('\\','/');
+ if(mediaByPath.has(name)&&mediaByPath.get(name).sha256!==entry.sha256)throw Error('Conflicting media hashes: '+name);
+ mediaByPath.set(name,entry);
+}
 const permitted=name=>/^(src\/frontend\/|assets\/|tests\/|scripts\/|\.github\/workflows\/)/.test(name)||['.gitignore','.gitattributes','index.html','package.json','package-lock.json','tsconfig.json','vite.config.ts','vitest.config.ts','LICENSE','THIRD_PARTY_LICENSES.md','README.md','SECURITY.md','wrangler.jsonc'].includes(name);
 const textFile=name=>/\.(?:ts|mts|js|mjs|py|json|jsonc|html|css|md|ya?ml|txt)$/i.test(name)||['LICENSE','.gitignore','.gitattributes'].includes(name);
 const sensitive=/(?:[A-Z]:[\\/]Users[\\/]|\/Users\/|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|(?:gh[pousr]_|github_pat_)[a-zA-Z0-9_]{20,}|AIza[\w-]{30,})/;
@@ -22,6 +31,10 @@ function unsafeText(name,text){
  }catch{return true;}
 }
 const git=args=>execFileSync('git',args,{encoding:'utf8'}).trim();
+// Check an unstaged media update against its working manifest and the index
+// independently against its own manifest. Reject partial staging in either.
+const indexedManifest=JSON.parse(git(['show',':assets/manifest.json']));
+const indexedMedia=new Map(indexedManifest.assets.map(e=>['assets/'+e.file,e.sha256]));
 const indexed=git(['ls-files','-z']).split('\0').filter(Boolean),candidates=git(['ls-files','--cached','--others','--exclude-standard','-z']).split('\0').filter(Boolean);
 const failures=[];
 const deleted=new Set(git(['ls-files','--deleted','-z']).split('\0').filter(Boolean));
@@ -29,8 +42,8 @@ for(const name of new Set(candidates)){
  let info;try{info=await lstat(name);}catch{if(!deleted.has(name))failures.push('Stale indexed path: '+name);continue;}
  if(!permitted(name)||/(?:^|\/)(?:references|audio-reference|model-optimization)(?:\/|$)|\.env|\.pem|\.blend|\.glb|\.wav|\.private|\.local|node_modules|test-results|dist\//i.test(name)){failures.push('Non-public Git candidate: '+name);continue;}
  if(!info.isFile()||info.isSymbolicLink()){failures.push('Non-regular public file: '+name);continue;}
- if(!textFile(name)&&!entries.some(e=>name==='assets/'+e.file)){failures.push('Unreviewed public file type: '+name);continue;}
- if(/\.(webp|mp3|bin|wav|glb|blend|png|jpe?g|gif|mp4|zip|exe|dll)$/i.test(name)){const entry=entries.find(e=>name==='assets/'+e.file);if(!entry||hash(await readFile(name))!==entry.sha256)failures.push('Unreviewed public media: '+name);}
+ if(!textFile(name)&&!mediaByPath.has(name)){failures.push('Unreviewed public file type: '+name);continue;}
+ if(/\.(webp|mp3|bin|wav|glb|blend|png|jpe?g|gif|mp4|zip|exe|dll)$/i.test(name)){const entry=mediaByPath.get(name);if(!entry||hash(await readFile(name))!==entry.sha256)failures.push('Unreviewed public media: '+name);}
  if(textFile(name)){
   let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(await readFile(name));}catch{failures.push('Non-UTF-8 public text: '+name);continue;}
  if(unsafeText(name,text))failures.push('Machine path, credential or unapproved dependency source in '+name);
@@ -41,7 +54,12 @@ for(const name of indexed){
  if(!permitted(name))continue;
  if(/\.(?:glb|blend|wav|png|jpg|gif|mp4|zip|exe|dll)$/i.test(name))continue;
  let bytes;try{bytes=execFileSync('git',['show',':'+name],{maxBuffer:26*1024*1024});}catch{failures.push('Unable to inspect staged file: '+name);continue;}
- const asset=entries.find(e=>name==='assets/'+e.file);if(asset&&hash(bytes)!==asset.sha256)failures.push('Unreviewed staged asset: '+name);
+ if(!textFile(name)){
+  const expected=name.startsWith('assets/retained/')?mediaByPath.get(name)?.sha256:indexedMedia.get(name);
+  const digest=hash(bytes);
+  const reviewed=mediaByPath.get(name)?.sha256===digest||history.some(g=>g.entries.some(e=>'assets/'+e.file===name&&e.sha256===digest));
+  if(digest!==expected||!reviewed)failures.push('Unreviewed staged asset: '+name);
+ }
  if(textFile(name)){
   let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{failures.push('Non-UTF-8 staged text: '+name);continue;}
   if(unsafeText(name,text))failures.push('Unsafe staged content: '+name);

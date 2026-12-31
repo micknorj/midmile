@@ -3,7 +3,7 @@
  * DRM and does not make a browser-delivered model impossible to extract.
  */
 export const VEHICLE_ASSET = 'models/midmile-vehicle.bin';
-export const VEHICLE_SHA256 = '7980bcc8059c823377352bef1091088ede0385e6a8551712bdb90ce8cd024288';
+export const VEHICLE_SHA256 = 'eb54c9f9f553b47711009c998495dcf2f6e89ee2896c9afee75cde2842ff4eeb';
 export const VEHICLE_HEADER = new TextEncoder().encode('RIMMILE-CAR-v1\0\0');
 export const VEHICLE_KEY = Uint8Array.from('361f7f63c53f1f130687066352f3538ac4b09dfd496488253b2bfa40b91139257'.match(/../g)!, pair => parseInt(pair, 16));
 export async function unpackVehicle(bytes: Uint8Array<ArrayBuffer>): Promise<ArrayBuffer> {

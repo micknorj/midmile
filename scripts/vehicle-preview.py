@@ -1,7 +1,11 @@
-"""Blender background build. Only the local preview changes; retain both verified inputs."""
+"""In-memory Blender reduction. Never save changes to the source scene."""
 import hashlib
 import json
+import math
+import runpy
 import struct
+import sys
+import zlib
 from pathlib import Path
 
 import bpy
@@ -11,19 +15,12 @@ from mathutils import Vector
 root = Path(__file__).resolve().parents[1]
 private = root / ".private"
 master = private / "vehicle-master.blend"
-base = private / "vehicle-optimized.glb"
-if private.is_symlink() or private.resolve().parent != root or Path(bpy.data.filepath).resolve() != master:
-    raise ValueError("Open the verified local master in background mode")
-if not bpy.app.background:
-    raise ValueError("Use Blender background mode")
-for path in (master, base):
-    signature = hashlib.sha256(path.read_bytes()).hexdigest()
-    if f"'{path.name}': '{signature}'" not in (root / "scripts/validate-vehicle.mjs").read_text():
-        raise ValueError("Input differs from the verified handoff")
-
-# Preserve the unbranded moving parts, closed shell, underside, texture maps
-# and both proxy rigs. Only the static paint primitive needs higher curvature.
-data = base.read_bytes()
+if not bpy.app.background or private.is_symlink() or master.resolve().parent != private:
+    raise ValueError("Expected a local master and background mode")
+if hashlib.sha256(master.read_bytes()).hexdigest() != "ed98c51215e37cbbd02d2a2f0a3e8c18b9adb4b95f1a9e62bdfa30af5660932a":
+    raise ValueError("Master differs from the verified handoff")
+data = sys.stdin.buffer.read()
+bpy.ops.wm.open_mainfile(filepath=str(master), load_ui=False, use_scripts=False)
 size = struct.unpack_from("<I", data, 12)[0]
 doc = json.loads(data[20:20+size])
 binary = data[28+size:]
@@ -96,10 +93,27 @@ def close_mount(part):
 
 vertices, indices = {}, bytearray()
 coords, normals = bytearray(), bytearray()
+# Collapse edges independently per panel. Keep fine vents, shut lines and
+# the rebuilt nose intact, with split loop normals at creases.
+prepared = []
 for obj in panels:
     mesh = close_mount(obj) if min((obj.matrix_world @ Vector(p)).y for p in obj.bound_box) < -2.55 else obj.data
+    matrix = obj.matrix_world.copy()
+    if mesh is obj.data and len(mesh.loop_triangles) > 2400:
+        reduced = bpy.data.objects.new("Panel", mesh.copy())
+        bpy.context.collection.objects.link(reduced)
+        modifier = reduced.modifiers.new("Curvature", 'DECIMATE')
+        modifier.ratio = .595
+        modifier.use_collapse_triangulate = True
+        prepared.append((reduced, None, matrix))
+    else:
+        prepared.append((None, mesh.copy(), matrix))
+
+graph = bpy.context.evaluated_depsgraph_get()
+for reduced, mesh, matrix in prepared:
+    if reduced:
+        mesh = reduced.evaluated_get(graph).data
     mesh.calc_loop_triangles()
-    matrix = obj.matrix_world
     normal_matrix = matrix.to_3x3().inverted().transposed()
     for tri in mesh.loop_triangles:
         loops = tri.loops if matrix.to_3x3().determinant() > 0 else reversed(tri.loops)
@@ -132,12 +146,61 @@ for key, measure in (("min", min), ("max", max)):
         raise ValueError("Body bounds changed")
     positions[key] = boundary
 
+# Periodic tangent-space relief. One pixel per sample, no decals,
+# external maps, source image metadata, lettering or sidewall markings.
+def normal_png(width, period, height):
+    def chunk(tag, content):
+        return struct.pack(">I", len(content)) + tag + content + struct.pack(">I", zlib.crc32(tag + content))
+    rows = []
+    for y in range(period):
+        row = bytearray(b"\0")
+        for x in range(period):
+            dx = height(x-1, y) - height(x+1, y)
+            dy = height(x, y+1) - height(x, y-1)
+            length = math.sqrt(1 + dx*dx + dy*dy)
+            row.extend(round(127.5 * (1 + v/length)) for v in (dx, dy, 1))
+        rows.append(bytes(row) + bytes(row[1:]) * (width//period-1))
+    header = struct.pack(">IIBBBBB", width, width, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+            + chunk(b"IDAT", zlib.compress(b"".join(rows)*(width//period), 9)) + chunk(b"IEND", b""))
+
+def weave(x, y):
+    u, v = math.pi*x/8, math.pi*y/8
+    return .33*math.cos(u)*math.cos(v) + .045*math.cos(4*(u+v))
+
+def tread(x, y):
+    u = abs(x%128-64)
+    channel = min(abs(u-20), abs(u-49))
+    notch = abs((y+u*.52)%32-16)
+    return -.9*max(0, 1-channel/4) - .43*max(0, 1-notch/2.5) + .035*math.cos(math.pi*(x+y)/2)
+
+for image, png in zip(doc["images"], [normal_png(1024, 16, weave), normal_png(2048, 128, tread)]):
+    replacements[image["bufferView"]] = png
+doc["asset"]["generator"] = "Midmile vehicle exporter"
+doc["asset"]["extras"]["licenseStatus"] = "incorporated-game-use-only"
 materials = {m["name"]: m for m in doc["materials"]}
+materials["SatinWhite"]["pbrMetallicRoughness"].update(
+    baseColorFactor=[.835, .832, .82, 1], metallicFactor=.12, roughnessFactor=.37)
 materials["SatinWhite"]["extensions"] = {"KHR_materials_clearcoat": {
     "clearcoatFactor": .38, "clearcoatRoughnessFactor": .26}}
 for name, metal, rough in [("PrivacyGlass", .16, .16), ("CarbonComposite", .04, .43),
                            ("Gunmetal", .78, .36), ("TireRubber", 0, .84)]:
     materials[name]["pbrMetallicRoughness"].update(metallicFactor=metal, roughnessFactor=rough)
+materials["TireRubber"]["normalTexture"]["scale"] = .5
+materials["CarbonComposite"]["normalTexture"]["scale"] = .22
+# The optics builder receives the same evaluated master and approved rig.
+# No source image, node identifier or material name enters the handoff.
+build_optics = runpy.run_path(str(root / "scripts/vehicle-optics.py"))["build_optics"]
+build_optics(doc, nodes, binary, replacements, graph, axes, offset)
+materials["TailLamp"].update(emissiveFactor=[.69, .0004, .009], doubleSided=False)
+materials["TailLamp"]["pbrMetallicRoughness"].update(
+    baseColorFactor=[.105, .001, .004, 1], metallicFactor=.08, roughnessFactor=.25)
+# Keep the rear inset as a passive trim surface with no reverse function.
+inset = materials["ReverseLamp"]
+inset.update(name="RearInset", emissiveFactor=[0, 0, 0])
+inset["pbrMetallicRoughness"].update(baseColorFactor=[.032, .033, .034, 1])
+nodes["BodyReverse"]["name"] = "RearInset"
+doc["meshes"][nodes["BodyReverse"]["mesh"]]["name"] = "Inset"
 doc["extensionsUsed"] = ["KHR_materials_clearcoat", "KHR_mesh_quantization"]
 doc["extensionsRequired"] = ["KHR_mesh_quantization"]
 payload = bytearray()
@@ -157,5 +220,5 @@ if total + 44 > 4*1024**2:
     raise ValueError("Exceeds the protected resource budget")
 result = struct.pack("<4sIII4s", b"glTF", 2, total, len(meta), b"JSON") + meta
 result += struct.pack("<I4s", len(payload), b"BIN\0") + payload
-with (private / "vehicle-preview.glb").open("xb") as output:
+with (root / ".local/vehicle-review/vehicle-preview.glb").open("wb") as output:
     output.write(result)

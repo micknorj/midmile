@@ -4,9 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
-  <meta name="theme-color" content="#101715" />
+  <meta name="theme-color" content="#101010" />
   <meta name="description" content="Midmile — endless driving, from Mick's Lab." />
   <title>Midmile · Mick's Lab</title>
+  <link rel="preload" href="/node_modules/@fontsource/playfair-display/files/playfair-display-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/src/frontend/styles/main.css" />
 </head>
 <body>
@@ -67,9 +68,9 @@
         <p id="graphics-status" class="status" role="status"></p>
       </section>
       <fieldset id="audio-settings" class="settings-section"><legend id="audio-title">Audio</legend>
-        <div class="setting-row"><label for="master">Master Audio</label><div class="slider-control"><input id="master" type="range" min="0" max="100" value="70" /><output id="master-value" for="master">70%</output></div></div>
-        <div class="setting-row"><label for="engine">Engine Audio</label><div class="slider-control"><input id="engine" type="range" min="0" max="100" value="70" /><output id="engine-value" for="engine">70%</output></div></div>
-        <div class="setting-row"><label for="environment">Environment Audio</label><div class="slider-control"><input id="environment" type="range" min="0" max="100" value="65" /><output id="environment-value" for="environment">65%</output></div></div>
+        <div class="setting-row"><label for="master">Master Audio</label><div class="slider-control"><input id="master" type="range" min="0" max="100" value="100" /><output id="master-value" for="master">100%</output></div></div>
+        <div class="setting-row"><label for="engine">Engine Audio</label><div class="slider-control"><input id="engine" type="range" min="0" max="100" value="100" /><output id="engine-value" for="engine">100%</output></div></div>
+        <div class="setting-row"><label for="environment">Environment Audio</label><div class="slider-control"><input id="environment" type="range" min="0" max="100" value="100" /><output id="environment-value" for="environment">100%</output></div></div>
         <p id="audio-status" class="status" role="status"></p>
       </fieldset>
       <section class="settings-section" aria-labelledby="handling-title"><h3 id="handling-title">Handling</h3>
@@ -82,21 +83,24 @@
             <button type="button" data-speed-unit="mph" aria-pressed="false">mph</button>
           </div>
         </div>
+        <div class="setting-row"><span id="paint-label">Car Color</span><div class="options" role="group" aria-labelledby="paint-label"><button type="button" data-paint="Satin White" aria-pressed="true">Satin White</button><button type="button" data-paint="Matte Black" aria-pressed="false">Matte Black</button></div></div>
         <div class="setting-row"><span id="transmission-label">Transmission</span><div class="options" role="group" aria-labelledby="transmission-label"><button type="button" data-transmission="Automatic" aria-pressed="true">Automatic</button><button type="button" data-transmission="Manual" aria-pressed="false">Manual</button></div></div>
         <div class="setting-row reset-row"><button id="reset-handling">Reset Handling</button></div>
       </section>
       <section class="settings-section" aria-labelledby="controls-title"><h3 id="controls-title">Controls</h3>
-        <div class="setting-row"><span>Accelerate</span><button data-binding="accelerate" aria-label="Remap Accelerate">W / Arrow Up</button></div>
-        <div class="setting-row"><span>Brake</span><button data-binding="brake" aria-label="Remap Brake">S / Arrow Down</button></div>
-        <div class="setting-row"><span>Steer Left</span><button data-binding="left" aria-label="Remap Steer Left">A / Arrow Left</button></div>
-        <div class="setting-row"><span>Steer Right</span><button data-binding="right" aria-label="Remap Steer Right">D / Arrow Right</button></div>
-        <div class="setting-row"><span>Shift Up (+)</span><button data-binding="shiftUp" aria-label="Remap Shift Up">Q</button></div>
-        <div class="setting-row"><span>Shift Down (−)</span><button data-binding="shiftDown" aria-label="Remap Shift Down">E</button></div>
-        <div class="setting-row"><span>Drive / Reverse</span><button data-binding="direction" aria-label="Remap Drive / Reverse">R</button></div>
-        <div class="setting-row"><span>Return to Road</span><button data-binding="recover" aria-label="Remap Return to Road">T</button></div>
-        <div class="setting-row"><span>Lights On / Off</span><button data-binding="lights" aria-label="Remap Lights On / Off">L</button></div>
+        <div class="setting-row"><span>Accelerate</span><button data-binding="accelerate" data-label="Remap Accelerate">W / Arrow Up</button></div>
+        <div class="setting-row"><span>Brake</span><button data-binding="brake" data-label="Remap Brake">S / Arrow Down</button></div>
+        <div class="setting-row"><span>Steer Left</span><button data-binding="left" data-label="Remap Steer Left">A / Arrow Left</button></div>
+        <div class="setting-row"><span>Steer Right</span><button data-binding="right" data-label="Remap Steer Right">D / Arrow Right</button></div>
+        <div class="setting-row"><span>Shift Up (+)</span><button data-binding="shiftUp" data-label="Remap Shift Up">Q</button></div>
+        <div class="setting-row"><span>Shift Down (−)</span><button data-binding="shiftDown" data-label="Remap Shift Down">E</button></div>
+        <div class="setting-row"><span>Drive / Reverse</span><button data-binding="direction" data-label="Remap Drive / Reverse">R</button></div>
+        <div class="setting-row"><span>Return to Road</span><button data-binding="recover" data-label="Remap Return to Road">F</button></div>
+        <div class="setting-row"><span>Lights On / Off</span><button data-binding="lights" data-label="Remap Lights On / Off">C</button></div>
+        <div class="setting-row"><span>Camera View</span><button data-binding="camera" data-label="Remap Camera View">V</button></div>
+        <div class="setting-row"><span>Hybrid E-Boost</span><button data-binding="boost" data-label="Remap Hybrid E-Boost">Shift</button></div>
         <div class="setting-row reset-row"><button id="reset-controls">Reset Controls</button></div>
-        <p id="binding-status" class="status" role="status"></p>
+        <p id="binding-status" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
       </section>
     </div>
   </section>
