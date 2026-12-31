@@ -7,7 +7,10 @@ test('independent graphics change actual budgets, persist, and keep a fixed paus
  const initial=await snap();await page.locator('#landing-settings').click();await expect(page.getByText('Quality',{exact:true})).toHaveCount(0);
  for(const key of ['resolution','shadows','trees','grass','terrain','distant']){
   measured[key]=[];for(const value of ['Low','High']){
-   await page.locator(`[data-graphics="${key}"][data-value="${value}"]`).click();await expect.poll(async()=>(await snap()).performance.graphics[key]).toBe(value);
+   const option=page.locator(`[data-graphics="${key}"][data-value="${value}"]`);
+   await option.click();
+   await expect(option).toHaveAttribute('aria-pressed','true');
+   await expect.poll(async()=>(await snap()).performance.graphics[key],{message:key,timeout:20000}).toBe(value);
    const p=await snap();expect([p.x,p.y,p.z]).toEqual([initial.x,initial.y,initial.z]);expect(p.detailRadius).toBe(500);expect(p.forest.trees).toBe(initial.forest.trees);
    if(key==='resolution')expect(p.performance.scale).toBe(value==='Low'?.65:1);
    if(key==='shadows')expect(p.performance.moonShadowSize).toBe(value==='Low'?512:2048);
@@ -27,7 +30,7 @@ test('independent graphics change actual budgets, persist, and keep a fixed paus
 test('legacy Quality migrates and partially corrupt graphics preserve unrelated saved settings',async({page})=>{
  test.setTimeout(120000);await page.goto('/');await page.evaluate(()=>localStorage.setItem('midmile.preferences.v1',JSON.stringify({version:1,quality:'Low',handling:{balance:.42,grip:-.25},volumes:{master:.33},lights:false})));await page.reload();await page.locator('#landing-settings').click();
  for(const key of ['resolution','shadows','trees','grass','terrain','distant'])await expect(page.locator(`[data-graphics="${key}"][data-value="Low"]`)).toHaveAttribute('aria-pressed','true');await expect(page.locator('#handling-balance')).toHaveValue('42');
- await page.locator('[data-graphics="trees"][data-value="High"]').click();expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('midmile.preferences.v1')!).version)).toBe(3);
+ await page.locator('[data-graphics="trees"][data-value="High"]').click();expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('midmile.preferences.v1')!).version)).toBe(4);
  await page.evaluate(()=>{const key='midmile.preferences.v1',v=JSON.parse(localStorage.getItem(key)!);v.graphics.shadows='Invalid';v.graphics.resolution=Infinity;localStorage.setItem(key,JSON.stringify(v));});await page.reload();await page.locator('#landing-settings').click();
  await expect(page.locator('[data-graphics="trees"][data-value="High"]')).toHaveAttribute('aria-pressed','true');await expect(page.locator('[data-graphics="shadows"][data-value="Medium"]')).toHaveAttribute('aria-pressed','true');await expect(page.locator('[data-graphics="resolution"][data-value="Auto"]')).toHaveAttribute('aria-pressed','true');await expect(page.locator('#handling-balance')).toHaveValue('42');await expect(page.locator('#master')).toHaveValue('33');
 });

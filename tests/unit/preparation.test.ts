@@ -5,7 +5,26 @@ import {plantClusters} from '../../src/frontend/world/spatial';
 import {roadAt,nearestRoad,riverAt} from '../../src/frontend/world/road';
 import {terrainRow} from '../../src/frontend/world/terrain-grid';
 import {VehiclePhysics} from '../../src/frontend/vehicle/physics';
-import {generateHorizon} from '../../src/frontend/world/horizon';
+import {generateHorizon,visibleHorizonIndices} from '../../src/frontend/world/horizon';
+it('removes only the occluded horizon overlap and joins both chunk edges exactly at every detail',()=>{
+  const {positions,indices}=generateHorizon(231,1942);
+  const out=new Uint16Array(indices.at(-1)!.length);
+  for(const level of indices)for(const offset of [0,200,800,-600,-1400,1400]){
+    const start=offset-2400,end=offset+2600;
+    const count=visibleHorizonIndices(positions,level,out,start,end);
+    let left=-Infinity,right=Infinity,expected=0;
+    for(let i=0;i<level.length;i+=6){
+      const a=positions[level[i]*3+2],b=positions[level[i+1]*3+2];
+      if(a>=start&&b<=end)continue;
+      if(b<=start)left=Math.max(left,b);
+      else right=Math.min(right,a);
+      for(let k=0;k<6;k++)if(out[expected++]!==level[i+k])throw Error('Unexpected horizon triangle');
+    }
+    expect(count).toBe(expected);expect(count).toBeLessThan(level.length);
+    expect([left,right]).toEqual([start,end]);
+    expect(visibleHorizonIndices(positions,level,out,8000,9000)).toBe(level.length);
+  }
+});
 it('keeps the entire detail zone prepared through high-speed reversals and turns',()=>{
   for(const z of [-1000000,-.1,0,195,999999])for(const speed of [-350/3.6,0,350/3.6])for(const heading of [0,Math.PI/2,Math.PI])for(const view of [-1,1]){
     const ids=chunkWindow(preparationCenter(z,speed,heading,view));expect(ids).toHaveLength(MAX_CHUNKS);
@@ -15,9 +34,14 @@ it('keeps the entire detail zone prepared through high-speed reversals and turns
 it('indexes all original fine triangles and retains exact edge rows in every LOD',()=>{
   const cells=180,levels=terrainLodIndices(cells);
   expect(levels.map(level=>level.length)).toEqual([21600,12780,8370]);
-  for(const level of levels){expect(Math.max(...level)).toBeLessThan(20*cells*6);expect(new Set(level).size).toBeLessThan(level.length);}
-  const edge=(level:Uint16Array,last:boolean)=>new Set([...level].filter(index=>last?Math.floor(index/(cells*6))===19&&[1,5].includes(index%6):Math.floor(index/(cells*6))===0&&[0,2].includes(index%6)));
-  for(const level of levels){expect(edge(level,false)).toEqual(edge(levels[0],false));expect(edge(level,true)).toEqual(edge(levels[0],true));}
+  const stride=cells+1;
+  expect(new Set(levels[0]).size).toBe(21*stride);
+  expect([...levels[0].slice(0,6)]).toEqual([0,stride,1,1,stride,stride+1]);
+  for(const level of levels){
+    const used=new Set(level);
+    expect(Math.max(...level)).toBeLessThan(21*stride);
+    for(const row of [0,20])for(let col=0;col<stride;col++)expect(used.has(row*stride+col)).toBe(true);
+  }
 });
 it('cluster bounds include crowns and stems rather than merely their origins',()=>{
   const values=new Float32Array([10,3,20,12,18,10,0,35,8,40,8,12,8,0,240,20,70,9,16,9,0]);

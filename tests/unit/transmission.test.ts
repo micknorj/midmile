@@ -45,7 +45,7 @@ it('migrates legacy defaults and preserves customized keys without assigning con
  expect(migrated.lights).toEqual(['KeyQ']);expect(migrated.recover).toEqual(['KeyT']);expect(migrated.accelerate).toEqual(['KeyR','ArrowUp']);
  const keys=Object.values(migrated).flat();expect(new Set(keys).size).toBe(keys.length);expect(new ControlBindings().restore(migrated)).toBe(true);
  for(const version of [1,2]){let raw=JSON.stringify({version,bindings:custom,volumes:{master:.42},handling:{grip:.3},lights:false});
-  const store=new PreferenceStore({getItem:()=>raw,setItem:(key,v)=>{expect(key).toBe(PREFERENCES_KEY);raw=v;}}),prefs=store.load();expect(prefs.bindings).toEqual(migrated);expect(prefs.volumes.master).toBe(.42);prefs.transmission='Manual';store.save(prefs);expect(JSON.parse(raw).version).toBe(3);expect(store.load()).toEqual(prefs);
+  const store=new PreferenceStore({getItem:()=>raw,setItem:(key,v)=>{expect(key).toBe(PREFERENCES_KEY);raw=v;}}),prefs=store.load();expect(prefs.bindings).toEqual(migrated);expect(prefs.volumes.master).toBe(.42);prefs.transmission='Manual';store.save(prefs);expect(JSON.parse(raw).version).toBe(4);expect(store.load()).toEqual(prefs);
  }
  const prefs=defaultPreferences();expect(prefs.transmission).toBe('Automatic');
  const corrupt=new PreferenceStore({getItem:()=>JSON.stringify({...prefs,version:3,transmission:'CVT',bindings:{...prefs.bindings,shiftDown:['KeyQ']},volumes:{master:.42}}),setItem:()=>{}}).load();expect(corrupt.transmission).toBe('Automatic');expect(corrupt.bindings).toEqual(prefs.bindings);expect(corrupt.volumes.master).toBe(.42);expect(migrateLegacyBindings({...legacy,left:['Escape']})).toBeUndefined();
@@ -56,10 +56,10 @@ it('dispatches each shift/direction once, suppresses repeat/held modifiers and c
  const down=(code:string,extra={})=>events.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,repeat:false,...extra}));
  const up=(code:string)=>events.dispatchEvent(Object.assign(new Event('keyup'),{code}));
  try{down('KeyQ');down('KeyQ');down('KeyQ',{repeat:true});expect(shifts).toEqual([1]);up('KeyQ');down('KeyQ');down('KeyE');expect(shifts).toEqual([1,1,-1]);
-  down('KeyR');down('KeyR',{repeat:true});expect(direction).toHaveBeenCalledTimes(1);down('KeyT');down('KeyL');expect(recover).toHaveBeenCalledTimes(1);expect(lights).toHaveBeenCalledTimes(1);
+  down('KeyR');down('KeyR',{repeat:true});expect(direction).toHaveBeenCalledTimes(1);down('KeyF');down('KeyC');expect(recover).toHaveBeenCalledTimes(1);expect(lights).toHaveBeenCalledTimes(1);
   down('KeyW');expect(keyboard.read().throttle).toBe(true);events.dispatchEvent(new Event('blur'));expect(keyboard.read().throttle).toBe(false);down('KeyW',{repeat:true});expect(keyboard.read().throttle).toBe(false);
   down('KeyW',{ctrlKey:true});expect(keyboard.read().throttle).toBe(false);running=false;down('KeyR');expect(direction).toHaveBeenCalledTimes(1);
-  bindings.reset();expect(ACTIONS).toHaveLength(9);
+  bindings.reset();expect(ACTIONS).toHaveLength(11);
  }finally{keyboard.dispose();vi.unstubAllGlobals();}
 });
 it('prepares a continuous periodic loop without mutating originals or collapsing stereo',()=>{

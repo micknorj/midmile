@@ -1,4 +1,21 @@
 import { test as base, expect } from '@playwright/test';
+import type { Page } from '@playwright/test';
+import { preset, type Detail } from '../../src/frontend/rendering/graphics';
+
+// Changing the detail preset must never change the independently selected resolution.
+export async function selectPreset(page: Page, quality: Detail) {
+  const selected = page.locator('[data-graphics="resolution"][aria-pressed="true"]');
+  const resolution = await selected.getAttribute('data-value');
+  await page.locator(`[data-preset][data-value="${quality}"]`).click();
+  await expect(selected).toHaveAttribute('data-value', resolution!);
+  const settings = preset(quality);
+  for (const key of Object.keys(settings)) {
+    await expect(page.locator(`[data-graphics="${key}"][aria-pressed="true"]`)).toHaveAttribute('data-value', quality);
+  }
+  await expect.poll(() => page.evaluate(() =>
+    (window.__midmile.snapshot() as unknown as {performance:{graphics:unknown}}).performance.graphics
+  )).toEqual({ resolution, ...settings });
+}
 
 // SwiftShader retains queued world work across context teardown. Give each acceptance
 // test a fresh browser process; the recycling test still measures one uninterrupted game.

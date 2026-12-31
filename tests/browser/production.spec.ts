@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 
 test('production loads all assets locally from a Pages subpath and drives without dev hooks', async ({ page }) => {
   const errors: string[] = [], requests: string[] = [];
@@ -21,14 +23,18 @@ test('production loads all assets locally from a Pages subpath and drives withou
   await expect(page.locator('#hud')).toBeVisible({ timeout: 30000 });
   const vehicle = await vehicleResponse;
   expect(vehicle.ok()).toBe(true); expect(vehicle.headers()['content-type']).toContain('application/octet-stream');
-  expect((await vehicle.body()).length).toBe(3198504);
+  const media=JSON.parse(readFileSync('assets/manifest.json','utf8')).assets;
+  const entry=media.find((asset:{file:string})=>asset.file==='models/midmile-vehicle.bin');
+  const body=await vehicle.body();
+  expect(body.length).toBe(entry.bytes);
+  expect(createHash('sha256').update(body).digest('hex')).toBe(entry.sha256);
   expect(requests.filter(url => url.endsWith('/models/midmile-vehicle.bin'))).toHaveLength(1);
   if (await page.getByRole('button', { name: 'Resume' }).isVisible()) await page.getByRole('button', { name: 'Resume' }).click();
   await page.keyboard.down('ArrowUp'); await page.waitForTimeout(1500); await page.keyboard.up('ArrowUp');
   expect(Number(await page.locator('#speed').textContent())).toBeGreaterThan(1);
   expect(await page.evaluate(() => '__midmile' in window)).toBe(false);
-  await page.keyboard.press('l');await expect(page.locator('#lights')).toHaveCount(0);
-  await page.keyboard.press('l');
+  await page.keyboard.press('c');await expect(page.locator('#lights')).toHaveCount(0);
+  await page.keyboard.press('c');
   // Freeze before capture so software WebGL cannot queue work behind the screenshot.
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();

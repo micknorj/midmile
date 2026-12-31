@@ -53,6 +53,40 @@ test('saved fullscreen intent stays quiet while unavailable fullscreen still rep
  await page.goto('/');await page.evaluate(()=>localStorage.setItem('midmile.preferences.v1',JSON.stringify({version:3,fullscreen:true})));await page.reload();await page.locator('#landing-settings').click();await expect(page.locator('#graphics-status')).not.toContainText('Fullscreen opens');if(await page.evaluate(()=>document.fullscreenEnabled))await expect(page.locator('#graphics-status')).toBeEmpty();else await expect(page.locator('#graphics-status')).toHaveText('Fullscreen unavailable.');
 });
 
+test('preloads the title, omits the GPU hint and announces each active slider value',async({page})=>{
+  await page.goto('/');
+  await expect(page.locator('link[rel=preload][as=font][type="font/woff2"][crossorigin]')).toHaveCount(1);
+  await page.evaluate(()=>document.fonts.ready.then(()=>true));
+  expect(await page.evaluate(()=>document.fonts.check('600 42px "Playfair Display"'))).toBe(true);
+  await page.locator('#landing-settings').click();
+  await expect(page.locator('#settings-page')).not.toContainText(/dedicated GPUs/);
+  for(const id of ['master','engine','environment'])await expect(page.locator('#'+id)).toHaveValue('100');
+  const controls=page.locator('#settings-page input[type=range]');
+  await expect(controls).toHaveCount(5);
+  const audio=await page.evaluate(()=>typeof AudioContext!=='undefined');
+  if(!audio)await expect(page.locator('#audio-status')).toHaveText('Audio unavailable.');
+  for(const control of await controls.all()){
+    const {id,value,min}=await control.evaluate((input:HTMLInputElement)=>({id:input.id,value:input.value,min:input.min}));
+    await expect(control).toHaveAttribute('aria-label',new RegExp(`, ${value}%`));
+    await expect(control).toHaveAttribute('aria-valuetext',new RegExp(`^${value}%`));
+    // Windows WebKit has no Web Audio API. Its three volume controls must
+    // remain unavailable while the handling sliders still respond to keys.
+    if(!audio&&['master','engine','environment'].includes(id)){
+      await expect(control).toBeDisabled();
+      continue;
+    }
+    await expect(control).toBeEnabled();
+    await control.focus();
+    await control.press('End');
+    await expect(control).toHaveAttribute('aria-label',/100%/);
+    await expect(control).toHaveAttribute('aria-valuetext',/100%/);
+    await control.press('ArrowLeft');
+    await expect(control).toHaveAttribute('aria-label',/99%/);
+    await control.press('Home');
+    await expect(control).toHaveAttribute('aria-valuetext',new RegExp(`^${min}%`));
+  }
+});
+
 test('keyboard menus keep focus and speed units survive reload and pause',async({page})=>{
   test.setTimeout(180000);
   await page.goto('/');

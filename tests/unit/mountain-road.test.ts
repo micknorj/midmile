@@ -1,10 +1,55 @@
 import {expect,it} from 'vitest';
-import {planRoad,roadAt,riverAt,bridgeAt,roadShoulderWidth,naturalHeight} from '../../src/frontend/world/road';
+import {planRoad,roadAt,riverAt,bridgeAt,roadShoulderWidth,naturalHeight,straightaway,biomeAt,REGION_LENGTH} from '../../src/frontend/world/road';
 import {terrainRow,terrainMeshHeight} from '../../src/frontend/world/terrain-grid';
 import {generateScenery} from '../../src/frontend/world/scenery';
 import {surfaceHeight,vehicleSubmerged,waterSurfaceAt} from '../../src/frontend/world/surface';
 import {VehiclePhysics} from '../../src/frontend/vehicle/physics';
 import {DEFAULT_BODY} from '../../src/frontend/vehicle/collider';
+
+it('includes pronounced left and right turns with supporting bank on the highland approaches',()=>{
+  for(const seed of [0,1,1942,98213,0xffffffff]){
+    let left=0,right=0,highland=0;
+    for(let z=0;z<60000;z+=55){
+      // Compare headings over the next few seconds of travel. This catches
+      // very long almost-straight alignments even when their sign changes.
+      const turn=roadAt(z+110,seed).heading-roadAt(z,seed).heading;
+      if(Math.abs(turn)<.17)continue;
+      if(turn>0)right++;else left++;
+      const kind=biomeAt(z+55,seed).kind;
+      if(kind==='mountain'||kind==='gorge')highland++;
+      const apex=roadAt(z+55,seed);
+      expect(apex.bank*Math.sign(turn)).toBeLessThan(-.025);
+    }
+    expect(Math.min(left,right)).toBeGreaterThan(8);
+    expect(highland).toBeGreaterThan(12);
+  }
+});
+
+it('interleaves long tangents with sweeping bends, changing elevation and irregular seeded habitats',()=>{
+  const kinds=new Set<string>(), lengths=new Set<number>(), routes=new Set<string>();
+  for(const seed of [3,1942,127047,0xffffffff]){
+    let left=0,right=0,climb=0,descent=0;
+    routes.add(JSON.stringify(straightaway(0,seed)));
+    for(let region=-5;region<8;region++){
+      const {start,end}=straightaway(region,seed);
+      expect(end-start).toBeGreaterThanOrEqual(400);
+      expect(end-start).toBeLessThanOrEqual(900);
+      const heading=roadAt((start+end)/2,seed).heading;
+      for(let z=start+2;z<end-2;z+=23)expect(roadAt(z,seed).heading).toBeCloseTo(heading,7);
+      for(let z=region*REGION_LENGTH;z<(region+1)*REGION_LENGTH;z+=80){
+        const p=roadAt(z,seed),turn=roadAt(z+180,seed).heading-p.heading;
+        left+=Number(turn<-.035);right+=Number(turn>.035);
+        climb+=Number(p.grade>.01);descent+=Number(p.grade<-.01);
+        const biome=biomeAt(z,seed);
+        kinds.add(biome.kind);lengths.add(Math.round(biome.end-biome.start));
+      }
+    }
+    expect(Math.min(left,right,climb,descent)).toBeGreaterThan(12);
+  }
+  expect(routes.size).toBe(4);
+  expect([...kinds].sort()).toEqual(['foothills','gorge','meadow','mountain','valley']);
+  expect(lengths.size).toBeGreaterThan(10);
+});
 
 it('composes all six terrain-selected families over a long seeded journey',()=>{
   const counts=new Map<string,number>();let min=Infinity,max=-Infinity;

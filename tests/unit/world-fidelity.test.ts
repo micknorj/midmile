@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bridgeAt, naturalHeight, planRoad, regionAt, riverAt, roadAt, terrainHeight,riverChannelAt,landscapeHeight } from '../../src/frontend/world/road';
+import { bridgeAt, deckSection, naturalHeight, planRoad, regionAt, riverAt, roadAt, terrainHeight,riverChannelAt,landscapeHeight,tunnelPlan,CHUNK_LENGTH } from '../../src/frontend/world/road';
 import { surfaceHeight, waterDepth } from '../../src/frontend/world/surface';
 import { generateScenery, INSTANCE_CAPACITY, SCENERY_KINDS } from '../../src/frontend/world/scenery';
 import { RoadTopology } from '../../src/frontend/world/topology';
@@ -57,16 +57,55 @@ describe('terrain-informed road and water', () => {
         const x = data.shoulder[i], y = data.shoulder[i + 1], z = data.shoulder[i + 2] + id * 200;
         const p = roadAt(z, seed), offset = x - p.x;
         const surface=p.y+offset*p.bank-.018*Math.abs(offset);
-        // The crossing chunk includes ordinary land on either approach.
-        // Only the lateral land strips meet the asphalt flush.
-        const landEdge=data.shoulderColors[i+2]===0&&Math.abs(Math.abs(offset)-3.4)<.0001;
-        if(landEdge)expect(y).toBeLessThanOrEqual(surface+.0001);
+        // The middle strip is the hidden foundation. Both visible strips
+        // meet the asphalt flush, including over decks and in tunnels.
+        const edge=Math.floor(i/18)%3!==1&&Math.abs(Math.abs(offset)-3.4)<.0001;
+        if(edge)expect(Math.abs(y-surface)).toBeLessThan(.0001);
         else expect(y).toBeLessThan(surface);
       }
       expect(data.shoulder.length).toBeLessThanOrEqual(3600);
       expect(data.shoulderColors.length).toBe(data.shoulder.length);
     }
   });
+  it('matches visible expansion seams to the section crossings heard in both directions',()=>{
+    const seed=1942, bridge=bridgeAt(riverAt(0,seed).crossing,seed);
+    expect(bridge.active).toBe(true);
+    const joints=new Set<number>();
+    for(let id=Math.floor(bridge.start/CHUNK_LENGTH);id<=Math.floor(bridge.end/CHUNK_LENGTH);id++){
+      const {road,roadColors}=generateChunk(id,seed);
+      expect(roadColors.length).toBe(road.length);
+      for(let vertex=0;vertex<road.length;vertex+=3){
+        const z=id*CHUNK_LENGTH+road[vertex+2];
+        const section=(at:number)=>deckSection(at,bridgeAt(at,seed));
+        const crossing=section(z-.01)!==section(z+.01);
+        expect(roadColors[vertex+1]).toBe(crossing?0:255);
+        if(crossing)joints.add(z);
+      }
+    }
+    expect(joints.has(bridge.start)&&joints.has(bridge.end)).toBe(true);
+    expect(joints.size).toBeGreaterThan(2);
+  });
+});
+
+it('matches the visible road and both shoulders within one millimetre on land, decks and in tunnels',()=>{
+  const seed=1942;
+  let bore:ReturnType<typeof tunnelPlan>;
+  for(let i=0;i<100&&!bore;i++)bore=tunnelPlan(i,seed);
+  expect(bore).toBeDefined();
+  for(const at of [-100,0,riverAt(0,seed).crossing,bore!.start,bore!.center]){
+    const id=Math.floor(at/CHUNK_LENGTH),data=generateChunk(id,seed);
+    for(const strip of [data.road,data.shoulder]){
+      for(let i=0;i<strip.length;i+=9){
+        if(strip===data.shoulder&&Math.floor(i/18)%3===1)continue;
+        // Probe both triangles independently, including near each seam.
+        for(const w of [.05,.33,.9]){
+          const coord=(axis:number)=>w*strip[i+axis]+(1-w)*.5*(strip[i+3+axis]+strip[i+6+axis]);
+          const x=coord(0),z=coord(2)+id*CHUNK_LENGTH;
+          expect(Math.abs(surfaceHeight(x,z,seed)-coord(1)),`chunk ${id}, triangle ${i/9}`).toBeLessThan(.001);
+        }
+      }
+    }
+  }
 });
 
 describe('deterministic populated chunks', () => {
@@ -129,7 +168,7 @@ describe('deterministic populated chunks', () => {
     }
     for(const count of Object.values(totals)) expect(count).toBeGreaterThan(100);
     expect(Object.values(totals).reduce((sum,count)=>sum+count,0)/30).toBeGreaterThan(150);
-  });
+  },15000); // Generate 30 cold chunks and resample the terrain under each tree.
 });
 
 
@@ -177,7 +216,6 @@ it('shares exact verge vertices with both edges of the asphalt',()=>{
   for(let i=0;i<data.road.length;i+=36){
     for(const [road,shoulder] of [[i,i/36*54+6],[i+24,i/36*54+36]]){
       const r=data.road.subarray(road,road+3),s=data.shoulder.subarray(shoulder,shoulder+3);
-      if(data.shoulderColors[shoulder+2]===1)continue;
       expect(Array.from(r)).toEqual(Array.from(s));pairs++;
     }
   }

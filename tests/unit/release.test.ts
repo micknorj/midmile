@@ -47,13 +47,26 @@ it('release targets the midmile static Worker without changing asset paths or Pa
 });
 
 
-it('asset-first updates retain three earlier revisions without modifying the media',async()=>{
+it('preserves all five published revisions independently of the live manifest',async()=>{
  const {reviewedAssets,retainedGenerations}=await import('../../scripts/asset-manifest.mjs');
  const current=await reviewedAssets();
- const [initial,legacy,previous]=await retainedGenerations(current);
+ const snapshots=await retainedGenerations({...current,revision:'next',entries:[],manifest:{version:1,assets:[]}});
+ expect(snapshots).toHaveLength(5);
+ const [checkpoint,published,initial,legacy,previous]=snapshots;
+ expect(checkpoint.revision).toBe('4d6364d5fff0b1559887');
+ expect(checkpoint.entries).toHaveLength(16);
+ const vehicle='models/midmile-vehicle.bin';
+ expect(checkpoint.entries.find(e=>e.file===vehicle)?.source.replaceAll('\\','/').endsWith('/retained/'+checkpoint.revision+'/'+vehicle)).toBe(true);
+ expect(checkpoint.entries.filter(e=>e.file!==vehicle)).toEqual(current.entries.filter(e=>e.file!==vehicle));
+ expect(published.revision).toBe('1740d659751e91626177');
+ expect(published.entries).toHaveLength(16);
+ for(const snapshot of snapshots)for(const entry of snapshot.entries){
+  expect(createHash('sha256').update(readFileSync(entry.source)).digest('hex')).toBe(entry.sha256);
+ }
+ expect(await retainedGenerations(current)).toEqual(snapshots.filter(s=>s.revision!==current.revision));
  expect(initial.revision).toBe('1fa98ab38a5619fdf9ec');
  expect(initial.entries).toHaveLength(14);
- expect(initial.entries).toEqual(current.entries.filter(e=>!['audio/rain.mp3','audio/thunder.mp3'].includes(e.file)));
+ expect(initial.entries).toEqual(published.entries.filter(e=>!['audio/rain.mp3','audio/thunder.mp3'].includes(e.file)));
  expect(legacy.revision).toBe('be07aa8235f7fa9dfaee');
  expect(legacy.entries.map(entry=>entry.sha256)).toEqual(initial.entries.map(entry=>entry.sha256));
  expect(legacy.entries.map(entry=>entry.file)).toContain('models/rimmile-vehicle.bin');

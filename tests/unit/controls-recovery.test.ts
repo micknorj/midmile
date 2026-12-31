@@ -34,11 +34,11 @@ it('toggles lights once per press, respects remaps and suppresses menu/repeated 
   const bindings=new ControlBindings(),input=new Keyboard(()=>running,()=>{},bindings,()=>toggles++);
   const down=(code:string,repeat=false)=>events.dispatchEvent(Object.assign(new Event('keydown',{cancelable:true}),{code,repeat}));
   try {
-    down('KeyL');down('KeyL',true);expect(toggles).toBe(1);expect(input.read()).toEqual({throttle:false,brake:false,steer:0});
+    down('KeyC');down('KeyC',true);expect(toggles).toBe(1);expect(input.read()).toEqual({throttle:false,brake:false,boost:false,steer:0});
     expect(bindings.assign('lights','KeyW')).toBe('duplicate');expect(bindings.assign('lights','KeyK')).toBe('assigned');
-    down('KeyL');expect(toggles).toBe(1);down('KeyK');expect(toggles).toBe(2);
+    down('KeyC');expect(toggles).toBe(1);down('KeyK');expect(toggles).toBe(2);
     running=false;down('KeyK');expect(toggles).toBe(2);
-    bindings.reset();expect(bindings.keys('lights')).toEqual(['KeyL']);
-    input.dispose();running=true;down('KeyL');expect(toggles).toBe(2);
+    bindings.reset();expect(bindings.keys('lights')).toEqual(['KeyC']);
+    input.dispose();running=true;down('KeyC');expect(toggles).toBe(2);
   }finally{input.dispose();vi.unstubAllGlobals();}
 });

@@ -3,6 +3,7 @@ import { generateChunk } from '../../src/frontend/world/generate';
 import { CHUNK_LENGTH, nearestRoad, roadAt, terrainHeight } from '../../src/frontend/world/road';
 import { chunkWindow, MAX_CHUNKS, originFor } from '../../src/frontend/world/window';
 import { terrainMeshHeight } from '../../src/frontend/world/terrain-grid';
+import { terrainLodIndices } from '../../src/frontend/world/terrain-lod';
 
 describe('continuous deterministic world', () => {
   it('matches terrain and road edges across positive and negative chunk seams', () => {
@@ -27,11 +28,11 @@ describe('continuous deterministic world', () => {
   it('matches off-road contacts to rendered triangles and shares smooth normals at seams', () => {
     for (const seed of [0, 8675309, 0xffffffff]) for (const id of [-16, 0, 17, 50000]) {
       const a = generateChunk(id, seed), b = generateChunk(id + 1, seed);
-      for (let i = 0; i < a.terrain.length; i += 9) {
-        const x = (a.terrain[i] + a.terrain[i + 3] + a.terrain[i + 6]) / 3;
-        const y = (a.terrain[i + 1] + a.terrain[i + 4] + a.terrain[i + 7]) / 3;
-        const z = (a.terrain[i + 2] + a.terrain[i + 5] + a.terrain[i + 8]) / 3 + id * CHUNK_LENGTH;
-        expect(terrainMeshHeight(x, z, seed), `seed ${seed}, chunk ${id}, triangle ${i / 9}`).toBeCloseTo(y, 3);
+      const [triangles]=terrainLodIndices(a.terrainFine.length,20,a.terrainFine);
+      for (let i = 0; i < triangles.length; i += 3) {
+        const centroid = (axis:number) => (a.terrain[triangles[i]*3+axis]+a.terrain[triangles[i+1]*3+axis]+a.terrain[triangles[i+2]*3+axis])/3;
+        const x = centroid(0), y = centroid(1), z = centroid(2)+id*CHUNK_LENGTH;
+        expect(terrainMeshHeight(x, z, seed), `seed ${seed}, chunk ${id}, triangle ${i / 3}`).toBeCloseTo(y, 3);
       }
       const seam = (data: typeof a, z: number) => {
         const values = new Map<number, string>();

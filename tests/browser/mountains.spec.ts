@@ -1,6 +1,8 @@
-import {expect,test} from './fixtures';
+import {expect,test,selectPreset} from './fixtures';
+import {DETAIL_LEVELS} from '../../src/frontend/rendering/graphics';
+import {roadAt} from '../../src/frontend/world/road';
 import type {Page} from '@playwright/test';
-const snap=(page:Page)=>page.evaluate(()=>window.__midmile.snapshot() as unknown as {state:string;y:number;x:number;z:number;distanceTravelled:number;handling:{grip:number;frontGrip:number;rearGrip:number};tunnel?:{start:number;end:number;center:number};recovery:{submerged:boolean;settling:number;seconds:number};audio?:{available:boolean;tunnelEnclosure:number;nodes:number;volumes:{engine:number;environment:number;master:number}}});
+const snap=(page:Page)=>page.evaluate(()=>window.__midmile.snapshot() as unknown as {state:string;impacts:number;impactMaterial:string;y:number;x:number;z:number;distanceTravelled:number;handling:{grip:number;frontGrip:number;rearGrip:number};tunnel?:{start:number;end:number;center:number};recovery:{submerged:boolean;settling:number;seconds:number};audio?:{available:boolean;tunnelEnclosure:number;nodes:number;volumes:{engine:number;environment:number;master:number}}});
 async function start(page:Page){await page.goto('/');await page.locator('#play').click();await expect(page.locator('#hud')).toBeVisible({timeout:60000});}
 async function resume(page:Page){if(await page.locator('#settings-page').isVisible())await page.locator('#settings-back').click();await page.locator('#play').click();}
 test.afterEach(async({page})=>{if(!page.isClosed())await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));});
@@ -16,7 +18,10 @@ test('handling defaults are neutral, apply immediately, stay inline and persist 
 test('distance survives reload, excludes inspection/recovery jumps and is unaffected by handling reset',async({page})=>{
  await start(page);await page.keyboard.press('Escape');
  await page.evaluate(()=>window.__midmile.inspectDistance(20000));expect((await snap(page)).distanceTravelled).toBe(0);
- await resume(page);await page.keyboard.down('w');await page.waitForTimeout(1800);await page.keyboard.up('w');await page.keyboard.press('t');await page.keyboard.press('Escape');
+ await resume(page);await page.keyboard.down('w');
+ try {await expect.poll(async()=>(await snap(page)).distanceTravelled,{timeout:25000}).toBeGreaterThan(2);}
+ finally {await page.keyboard.up('w');}
+ await page.keyboard.press('f');await page.keyboard.press('Escape');
  const saved=await page.evaluate(()=>Number(localStorage.getItem('midmile.distance.metres')));expect(saved).toBeGreaterThan(1);expect(saved).toBeLessThan(100);
  await expect(page.locator('#distance-milestone')).toHaveText(`Distance driven · ${(saved/1000).toFixed(1)} km`);
  await page.reload();expect(await page.evaluate(()=>Number(localStorage.getItem('midmile.distance.metres')))).toBe(saved);await expect(page.locator('#distance-milestone')).toBeHidden();
@@ -28,15 +33,28 @@ test('tunnel entrances, interior and wall collision render without blocked road 
  for(const z of [bore.start-35,bore.start+20,bore.center,bore.end-20,bore.end+35]){await page.evaluate(z=>window.__midmile.inspectDistance(z),z);expect((await snap(page)).y).toBeGreaterThan(-100);await page.evaluate(()=>window.__midmile.inspectFrame());}
  await page.evaluate(z=>window.__midmile.inspectDistance(z),bore.center);await page.keyboard.press('Escape');await resume(page);await page.waitForTimeout(300);
  const inside=await snap(page);expect(inside.tunnel).toBeDefined();if(inside.audio?.available)expect(inside.audio.tunnelEnclosure).toBeGreaterThan(.9);
- const x=inside.x,z=inside.z;await page.keyboard.down('w');await page.keyboard.down('a');await page.waitForTimeout(2400);await page.keyboard.up('w');await page.keyboard.up('a');
- const after=await snap(page);expect(Math.abs(after.x-x)).toBeLessThan(7);expect(after.z).toBeGreaterThan(z);expect(after.recovery.submerged).toBe(false);expect(errors).toEqual([]);
+ // The lining follows the centreline, even when the bore bends. A world-X
+ // displacement includes forward travel and can miss a genuine wall escape.
+ const lateral=({x,z}:{x:number;z:number})=>Math.abs(x-roadAt(z,1942).x);
+ await page.keyboard.down('w');await page.keyboard.down('a');
+ try{
+   // A yawed car touches the wall with a corner before its centre gets near it.
+   await expect.poll(async()=>(await snap(page)).impacts,{timeout:20000}).toBeGreaterThan(inside.impacts);
+   expect((await snap(page)).impactMaterial).toBe('stone');
+   // Keep steering into the wall through contact. With a 5.4 m half-bore
+   // even the narrow part of the vehicle must stay clear of the lining.
+   await page.waitForTimeout(650);
+ }finally{await page.keyboard.up('w');await page.keyboard.up('a');}
+ const after=await snap(page);
+ expect(after.tunnel).toBeDefined();expect(lateral(after)).toBeLessThan(4.6);
+ expect(after.z).toBeGreaterThan(inside.z);expect(after.recovery.submerged).toBe(false);expect(errors).toEqual([]);
 });
 test('flooding suppresses driving input but preserves settling and freezes both timer phases in menus',async({page})=>{
  test.setTimeout(150000);
  await page.setViewportSize({width:860,height:560});
  await start(page);await page.evaluate(async()=>{const path='/src/frontend/world/road.ts',{riverAt}=await import(path),r=riverAt(1000,1942);await window.__midmile.inspectPosition(r.x,1000);});await page.keyboard.press('Escape');await resume(page);
  await expect.poll(async()=>(await snap(page)).recovery.submerged).toBe(true);await page.keyboard.press('Escape');const early=await snap(page);expect(early.recovery.settling).toBeGreaterThan(0);await page.waitForTimeout(1100);expect((await snap(page)).recovery).toEqual(early.recovery);
- await resume(page);await page.keyboard.down('w');await page.keyboard.down('a');await expect.poll(async()=>(await snap(page)).recovery.settling,{timeout:45000}).toBe(0);await page.keyboard.up('w');await page.keyboard.up('a');await page.keyboard.press('Escape');const settled=await snap(page);expect(settled.recovery.settling).toBe(0);expect(settled.recovery.seconds).toBeGreaterThan(0);expect(settled.y).toBeLessThanOrEqual(early.y+.05);await resume(page);await page.keyboard.press('t');expect((await snap(page)).recovery.submerged).toBe(false);
+ await resume(page);await page.keyboard.down('w');await page.keyboard.down('a');await expect.poll(async()=>(await snap(page)).recovery.settling,{timeout:45000}).toBe(0);await page.keyboard.up('w');await page.keyboard.up('a');await page.keyboard.press('Escape');const settled=await snap(page);expect(settled.recovery.settling).toBe(0);expect(settled.recovery.seconds).toBeGreaterThan(0);expect(settled.y).toBeLessThanOrEqual(early.y+.05);await resume(page);await page.keyboard.press('f');expect((await snap(page)).recovery.submerged).toBe(false);
 });
 
 test('terrain band culling reduces submissions without altering pinned scene pixels',async({page})=>{
@@ -91,8 +109,8 @@ test('renderer loss inside a menu returns to usable Retry while preserving handl
 
 test('bridge abutments and river-bank spans remain clear after streamed inspection on every preset',async({page},testInfo)=>{
  test.setTimeout(180000);await start(page);await page.keyboard.press('Escape');
- for(const quality of ['Auto','Low','Medium','High']){
-  await page.locator('#landing-settings').click();await page.locator(`[data-graphics="resolution"][data-value="${quality}"]`).click();await page.locator('#settings-back').click();
+ for(const quality of DETAIL_LEVELS){
+  await page.locator('#landing-settings').click();await selectPreset(page,quality);await page.locator('#settings-back').click();
   for(const z of [26780,9000]){
    await page.evaluate(z=>window.__midmile.inspectDistance(z),z);
    const checked=await page.evaluate(async()=>{

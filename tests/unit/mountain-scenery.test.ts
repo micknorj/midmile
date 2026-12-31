@@ -5,7 +5,7 @@ import {VehiclePhysics} from '../../src/frontend/vehicle/physics';
 import {RoadRecovery} from '../../src/frontend/vehicle/recovery';
 import {roadAt,tunnelAt,tunnelPlan,naturalHeight,landscapeHeight,riverAt,bridgeAt} from '../../src/frontend/world/road';
 import {penetration} from '../../src/frontend/vehicle/collider';
-import {generateTunnel} from '../../src/frontend/world/tunnels';
+import {generateTunnel,TUNNEL_LAMP} from '../../src/frontend/world/tunnels';
 import {railCoverage,railPoint} from '../../src/frontend/world/roadside';
 import {generateScenery} from '../../src/frontend/world/scenery';
 import {generateChunk} from '../../src/frontend/world/generate';
@@ -32,6 +32,41 @@ it('waits two seconds while flooded, then counts five seconds in the shared reco
  timer.update(1.9,400,true);expect(timer.seconds).toBe(5);expect(timer.settling).toBe(0);
  timer.update(4.9,0,true);expect(timer.seconds).toBe(1);expect(timer.update(.1,0,true)).toBe(true);timer.reset();expect(timer.reason).toBeUndefined();
 });
+it('seals the tunnel footing at every shoulder station and shares arch normals at chunk joins',()=>{
+ const seed=1942;
+ let bore:ReturnType<typeof tunnelPlan>;
+ for(let i=0;i<100&&!bore;i++)bore=tunnelPlan(i,seed);
+ if(!bore)throw Error('Missing known tunnel');
+ const footings=new Set<string>(),normals=new Map<string,number[]>();
+ let lamps=0;
+ for(let id=Math.floor(bore.start/200);id<=Math.floor((bore.end-1)/200);id++){
+   const t=generateTunnel(id,seed);
+   expect(t.normals.length).toBe(t.lining.length);
+   for(let i=0;i<t.lining.length;i+=3){
+     const z=id*200+t.lining[i+2];
+     if(z%5!==0)continue; // The portal rim has a deliberate hard edge.
+     const x=t.lining[i],y=t.lining[i+1],p=roadAt(z,seed);
+     const n=Array.from(t.normals.subarray(i,i+3));
+     expect(Math.hypot(...n)).toBeCloseTo(1,5);
+     const key=[x,y,z].join(',');
+     if(normals.has(key))expect(n).toEqual(normals.get(key));
+     else normals.set(key,n);
+     if(y>p.y+1)continue;
+     const side=Math.sign(x-p.x);
+     expect(x-p.x).toBeCloseTo(side*5.4,3);
+     expect(surfaceHeight(p.x+side*5.4,z,seed)-y).toBeCloseTo(.04,3);
+     expect(surfaceHeight(x,z,seed)-y).toBeCloseTo(.04,3);
+     footings.add(z+':'+side);
+   }
+   for(let i=0;i<t.lamps.length;i+=54){
+     expect((id*200+t.lamps[i+2])%TUNNEL_LAMP.spacing).toBe(0);
+     lamps++;
+   }
+ }
+ expect(footings.size).toBe(2*((bore.end-bore.start)/5+1));
+ expect(lamps).toBe(Math.ceil(bore.end/TUNNEL_LAMP.spacing)-Math.ceil(bore.start/TUNNEL_LAMP.spacing));
+});
+
 it('bores uncommon seeded tunnels beneath actual mountain cover with hollow portals and matching wall colliders',()=>{
  let count=0;for(let i=0;i<100;i++){const t=tunnelPlan(i,1942);expect(tunnelPlan(i,1942)).toEqual(t);if(!t)continue;count++;
   expect(t.end-t.start).toBeGreaterThanOrEqual(120);for(let z=t.start;z<=t.end;z+=10){const road=roadAt(z,1942);expect(Math.abs(road.grade)).toBeLessThan(.07);expect(landscapeHeight(road.x,z,1942)-road.y).toBeGreaterThan(6.3);expect(tunnelAt(z,1942)).toEqual(t);}
@@ -56,10 +91,17 @@ it('pins the entire road band below asphalt across road, bridge and bore rows',(
 
 it('terrain bands contain every prepared triangle and index offsets partition each LOD exactly',()=>{
  for(const id of [-2,0,15,1000]){
-  const data=generateChunk(id,1942),cells=data.terrain.length/(20*18),indices=terrainLodIndices(cells),ranges=terrainLodRanges(cells);
+  const data=generateChunk(id,1942),cells=data.terrainFine.length,indices=terrainLodIndices(cells,20,data.terrainFine),ranges=terrainLodRanges(cells,20,data.terrainFine);
+  for(const attribute of [data.terrain,data.terrainNormals,data.colors])expect(attribute).toHaveLength(21*(cells+1)*3);
   for(let level=0;level<3;level++){expect(ranges[level][cells]).toBe(indices[level].length);for(let c=0;c<cells;c++)expect(ranges[level][c+1]).toBeGreaterThan(ranges[level][c]);}
-  for(let i=0;i<data.terrain.length;i+=3){const cell=Math.floor(i/18)%cells,band=Math.floor(cell/TERRAIN_BAND_CELLS)*6;
-   for(let axis=0;axis<3;axis++){expect(data.terrain[i+axis]).toBeGreaterThanOrEqual(data.terrainBounds[band+axis]-.001);expect(data.terrain[i+axis]).toBeLessThanOrEqual(data.terrainBounds[band+3+axis]+.001);}}
+  // A shared boundary column belongs to both adjacent culling bands.
+  for(let first=0;first<cells;first+=TERRAIN_BAND_CELLS){
+   const band=first/TERRAIN_BAND_CELLS*6;
+   for(let col=first;col<=Math.min(first+TERRAIN_BAND_CELLS,cells);col++)for(let row=0;row<=20;row++){
+    const i=(row*(cells+1)+col)*3;
+    for(let axis=0;axis<3;axis++){expect(data.terrain[i+axis]).toBeGreaterThanOrEqual(data.terrainBounds[band+axis]-.001);expect(data.terrain[i+axis]).toBeLessThanOrEqual(data.terrainBounds[band+3+axis]+.001);}
+   }
+  }
  }
 },15000);
 
@@ -75,7 +117,7 @@ it('keeps guided250/350km/h wheel support through a complete bore and both appro
 
 it('stitches all fine/coarse terrain-border vertices without dropping intermediate edge rows',()=>{
  const cells=180,rows=20,first=(cells+1-7)/2;
- const vertex=(row:number,col:number)=>(Math.min(row,rows-1)*cells+col)*6+(row===rows?1:0);
+ const vertex=(row:number,col:number)=>row*(cells+1)+col;
  for(const indices of terrainLodIndices(cells)){const used=new Set(indices);for(let row=0;row<=rows;row++)for(const col of [first-13,first+19])expect(used.has(vertex(row,col))).toBe(true);}
 });
 

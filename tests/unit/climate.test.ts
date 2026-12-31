@@ -26,6 +26,24 @@ it('keeps time manual while an automatic front moves in and dries out',()=>{
   expect(sky.rain).toBe(0);
 });
 
+it('preserves the live automatic storm and drying road when changing only time or lightning',()=>{
+  const c=new Conditions();
+  for(let i=0;i<9000&&!(c.storm>.25&&c.storm<.95&&c.rain>c.wetness+.01);i++)c.update(.1);
+  expect(c.storm).toBeGreaterThan(.25);
+  expect(c.rain-c.wetness).toBeGreaterThan(.01);
+  const weather=()=>[c.rain,c.storm,c.wetness,c.mist,c.seconds];
+  const before=weather();
+  c.set({...c.climate,lightning:'Off'});
+  expect(weather()).toEqual(before);
+  c.set({...c.climate,time:'Day'});
+  expect(weather()).toEqual(before);
+  for(let i=0;i<9000&&c.wetness-c.rain<.1;i++)c.update(.1);
+  expect(c.wetness-c.rain).toBeGreaterThanOrEqual(.1);
+  const drying=weather();
+  c.set({...c.climate,time:'Golden Hour'});
+  expect(weather()).toEqual(drying);
+});
+
 it('allows automatic storms while keeping the manual time and light preference',()=>{
   const c=new Conditions();
   c.set({time:'Golden Hour',weather:'Auto',lightning:'Off'});

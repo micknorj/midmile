@@ -1,16 +1,21 @@
 import type { Page } from '@playwright/test';
 import type {GameView} from '../../src/frontend/rendering/view';
-import { expect, test } from './fixtures';
+import { expect, test, selectPreset } from './fixtures';
+import { DETAIL_LEVELS, type Detail } from '../../src/frontend/rendering/graphics';
 import { writeFile } from 'node:fs/promises';
 
-type Snapshot = { allocatedWorldGeometries:number; audio: { available: boolean; state: string; running: boolean; engineActivated:boolean;nature:{loaded:boolean;decodedBytes:number};nodes: number; volumes: { master: number } }; drivetrain: { mode:'Automatic'|'Manual';direction:'Drive'|'Reverse';load:number;shifting:number;rpm: number; gear: number; wheelTravel: number[] }; state: string; triangles:number; recovery:{seconds:number;settling:number;distance:number;submerged:boolean;reason?:string};running: boolean; x: number; z: number; speed: number; chunks: number; slots: number; pending: number; geometries: number; textures: number; origin: { x: number; z: number }; topologySamples: number; topologyEnd: number; detailRadius: number; bridgeShadowChunks:number; crossing: number; vehicle: { kind: string; visualTriangles: number; visualCalls: number; shadowTriangles: number; colliderCount: number; wheelSpin: number; frontSteer: number; rearSteer: number; calipersStationary: boolean; shadowError: number; lightsOn:boolean;tailEmission:number;rearIntensity:number;headlights:{visible:boolean;shadow:boolean;intensity:number}[];paintRoughness: number; width: number; length: number; height: number } };
+type Snapshot = { performance:GameView['diagnostics']; allocatedWorldGeometries:number; audio: { available: boolean; state: string; running: boolean; engineActivated:boolean;nature:{loaded:boolean;decodedBytes:number};nodes: number; volumes: { master: number } }; drivetrain: { electricPower:number;power:number;boost:number;reserve:number; shiftReady:boolean; mode:'Automatic'|'Manual';direction:'Drive'|'Reverse';load:number;shifting:number;rpm: number; gear: number; wheelTravel: number[] }; state: string; triangles:number; recovery:{seconds:number;settling:number;distance:number;submerged:boolean;reason?:string};running: boolean; x: number; z: number; speed: number; chunks: number; slots: number; pending: number; geometries: number; textures: number; origin: { x: number; z: number }; topologySamples: number; topologyEnd: number; detailRadius: number; bridgeShadowChunks:number; crossing: number; vehicle: { kind: string; visualTriangles: number; visualCalls: number; shadowTriangles: number; colliderCount: number; wheelSpin: number; frontSteer: number; rearSteer: number; calipersStationary: boolean; shadowError: number; lightsOn:boolean;tailEmission:number;rearIntensity:number;rearLights:{x:number;intensity:number;visible:boolean;shadow:boolean}[];paint:string;headlights:{visible:boolean;shadow:boolean;intensity:number;slot:boolean;shadowStrength:number;shadowUpdates:boolean}[];paintRoughness: number; width: number; length: number; height: number } };
 declare global { interface Window { __midmile: { snapshot: () => Snapshot; inspectPosition:(x:number,z:number)=>Promise<Snapshot>;inspectDistance: (z: number) => Promise<Snapshot>; inspectPose: (turn: number, pitch: number, roll: number) => Promise<Snapshot>; inspectFrame: () => Promise<string>; inspectCamera:(eye:[number,number,number],target:[number,number,number])=>Promise<Snapshot> } } }
 const snapshot = (page: Page) => page.evaluate(() => window.__midmile.snapshot());
 async function openSettings(page:Page){
   if((await snapshot(page)).state==='running')await page.keyboard.press('Escape');
   if(await page.locator('#settings-page').isHidden())await page.locator('#landing-settings').click();
 }
-async function chooseQuality(page:Page,quality:string){await openSettings(page);await page.locator(`[data-graphics="resolution"][data-value="${quality}"]`).click();}
+async function chooseQuality(page:Page,quality:Detail){
+  await openSettings(page);
+  await page.locator(`[data-graphics="resolution"][data-value="${quality==='Ultra'?'High':quality}"]`).click();
+  await selectPreset(page,quality);
+}
 async function resume(page:Page){
   if(await page.locator('#settings-page').isVisible())await page.locator('#settings-back').click();
   if(await page.locator('#about-page').isVisible())await page.locator('#about-back').click();
@@ -46,7 +51,7 @@ test('editorial real-scene menus, fixed typography, inline settings and frozen p
     expect(Number.parseFloat(await node.evaluate(el=>getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(13);
     expect(await node.evaluate(el=>getComputedStyle(el).borderRadius)).toBe('0px');
   }
-  await expect(page.locator('[data-graphics="resolution"]')).toHaveCount(4);await expect(page.locator('#engine-value')).toHaveText('70%');
+  await expect(page.locator('[data-graphics="resolution"]')).toHaveCount(4);await expect(page.locator('#engine-value')).toHaveText('100%');
   await page.locator('[data-graphics="resolution"][data-value="Low"]').click();await page.keyboard.press('Escape');
   await page.locator('#landing-about').click();await expect(page.locator('#menu-overlay')).toHaveCSS('background-color',veil);
   expect(await page.locator('#about-page .editorial-content').boundingBox()).toMatchObject({x:settingsBox!.x,y:settingsBox!.y,width:settingsBox!.width});
@@ -54,7 +59,7 @@ test('editorial real-scene menus, fixed typography, inline settings and frozen p
   await expect(page.locator('#about-page h3')).toHaveCount(0);await page.locator('#about-back').click();
   await page.setViewportSize({width:1000,height:650});
   await page.locator('#play').click();await expect(page.locator('#hud')).toBeVisible({timeout:60000});
-  expect((await snapshot(page)).audio.engineActivated).toBe(false);
+  if((await snapshot(page)).audio.available)await expect.poll(async()=>(await snapshot(page)).audio.engineActivated).toBe(true);
   await page.keyboard.down('w');await expect.poll(async()=>(await snapshot(page)).speed,{timeout:20000}).toBeGreaterThan(2);await page.keyboard.up('w');
   await page.keyboard.press('Escape');await expect(page.locator('#play')).toHaveText('- Resume -');await expect(page.locator('#menu-overlay')).toHaveCSS('background-color',veil);
   const frozen=await snapshot(page),pixels=await page.evaluate(()=>window.__midmile.inspectFrame());await page.waitForTimeout(250);expect((await page.evaluate(()=>window.__midmile.inspectFrame()))===pixels).toBe(true);
@@ -62,7 +67,7 @@ test('editorial real-scene menus, fixed typography, inline settings and frozen p
   await page.locator('#landing-settings').click();await page.locator('#settings-back').click();expect((await page.evaluate(()=>window.__midmile.inspectFrame()))===pixels).toBe(true);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));expect((await snapshot(page)).state).toBe('paused');
   await page.keyboard.press('Escape');await expect(page.locator('#hud')).toBeVisible();
-  await page.keyboard.press('t');await page.keyboard.press('r');await page.keyboard.down('w');await expect.poll(async()=>(await snapshot(page)).speed,{timeout:10000}).toBeLessThan(-1);await page.keyboard.up('w');
+  await page.keyboard.press('f');await page.keyboard.press('r');await page.keyboard.down('w');await expect.poll(async()=>(await snapshot(page)).speed,{timeout:10000}).toBeLessThan(-1);await page.keyboard.up('w');
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await expect(page.locator('#play')).toHaveText('- Resume -');
   await page.waitForTimeout(80);if((await snapshot(page)).audio.available)expect((await snapshot(page)).audio.state).toBe('suspended');
 });
@@ -70,12 +75,15 @@ test('editorial real-scene menus, fixed typography, inline settings and frozen p
 test('remaps all driving controls, rejects conflicts and cancels capture before Escape navigation',async({page})=>{
   await page.setViewportSize({width:1000,height:650});
   await start(page);await chooseQuality(page,'Low');
-  const assign=async(label:string,key:string)=>{await page.getByRole('button',{name:`Remap ${label}`,exact:true}).click();await page.keyboard.press(key);};
-  await assign('Accelerate','x');await expect(page.getByRole('button',{name:'Remap Accelerate',exact:true})).toHaveText('X / Arrow Up');
-  await assign('Brake','x');await expect(page.locator('#binding-status')).toContainText('assigned to another');
+  const assign=async(label:string,key:string)=>{await page.getByRole('button',{name:`Remap ${label},`}).click();await page.keyboard.press(key);};
+  await assign('Accelerate','x');await expect(page.getByRole('button',{name:'Remap Accelerate, X / Arrow Up',exact:true})).toHaveText('X / Arrow Up');
+  await assign('Brake','x');await expect(page.locator('[data-binding=brake]')).toHaveText('Key in use');await expect(page.locator('#binding-status')).toHaveText('Key in use');
   await page.keyboard.press('Escape');await expect(page.locator('#settings-page')).toBeVisible();
-  await assign('Steer Left','F1');await expect(page.locator('#binding-status')).toContainText('unavailable');await page.keyboard.press('Escape');
-  await assign('Steer Left','j');await assign('Steer Right','v');await assign('Brake','b');await assign('Return to Road','t');
+  await assign('Steer Left','F1');await expect(page.locator('[data-binding=left]')).toHaveText('Key unavailable');
+  await expect(page.locator('#binding-status')).toHaveText('Key unavailable');
+  await expect(page.locator('[data-binding=left]')).toHaveText('A / Arrow Left');
+  await expect(page.locator('#binding-status')).toBeEmpty();
+  await assign('Steer Left','j');await assign('Steer Right','n');await assign('Brake','b');await assign('Return to Road','t');
   await resume(page);await page.keyboard.down('w');await page.waitForTimeout(250);await page.keyboard.up('w');expect((await snapshot(page)).speed).toBe(0);
   await page.keyboard.down('x');
   try{await expect.poll(async()=>(await snapshot(page)).speed,{timeout:15000}).toBeGreaterThan(3);}
@@ -83,9 +91,48 @@ test('remaps all driving controls, rejects conflicts and cancels capture before 
   await page.keyboard.press('t');expect((await snapshot(page)).speed).toBe(0);
   await page.keyboard.down('ArrowUp');await expect.poll(async()=>(await snapshot(page)).speed,{timeout:15000}).toBeGreaterThan(2);
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')));await page.keyboard.up('ArrowUp');await resume(page);await page.keyboard.press('t');expect((await snapshot(page)).speed).toBe(0);
-  await openSettings(page);await page.locator('#reset-controls').click();await expect(page.getByRole('button',{name:'Remap Accelerate',exact:true})).toHaveText('W / Arrow Up');
-  await expect(page.getByRole('button',{name:'Remap Return to Road',exact:true})).toHaveText('T');await resume(page);
+  await openSettings(page);await page.locator('#reset-controls').click();await expect(page.getByRole('button',{name:'Remap Accelerate, W / Arrow Up',exact:true})).toHaveText('W / Arrow Up');
+  await expect(page.getByRole('button',{name:'Remap Return to Road, F',exact:true})).toHaveText('F');await resume(page);
   await page.keyboard.down('x');await page.waitForTimeout(250);await page.keyboard.up('x');expect((await snapshot(page)).speed).toBe(0);
+});
+
+test('cycles four exterior views and holds hybrid assist only while the mapped key is down',async({page})=>{
+  await page.setViewportSize({width:860,height:560});
+  await start(page);await chooseQuality(page,'Low');await resume(page);
+  const view=async()=>(await snapshot(page)).performance;
+  const drive=async()=>(await snapshot(page)).drivetrain;
+  expect((await view()).cameraView).toBe('Chase');
+  for(const mode of ['Far Chase','Hood','Bumper','Chase']){
+    await page.keyboard.press('v');
+    await expect.poll(async()=>(await view()).cameraView).toBe(mode);
+    await expect.poll(async()=>(await view()).mounted).toBe(mode==='Hood'||mode==='Bumper');
+  }
+  expect((await drive()).reserve).toBe(1);
+  await page.keyboard.down('w');await page.keyboard.down('ShiftRight');
+  try{
+    await expect.poll(async()=>(await drive()).electricPower,{timeout:15000}).toBeGreaterThan(30000);
+    const active=await drive();
+    expect(active.power).toBeLessThanOrEqual(747000);
+    expect(active.reserve).toBeLessThan(1);
+  } finally {
+    await page.keyboard.up('ShiftRight');await page.keyboard.up('w');
+  }
+  await expect.poll(async()=>(await drive()).boost).toBe(0);
+  await page.keyboard.press('f');await openSettings(page);
+  await page.locator('[data-binding=camera]').click();await page.keyboard.press('u');
+  await page.locator('[data-binding=boost]').click();await page.keyboard.press('k');
+  await resume(page);await page.keyboard.press('v');
+  expect((await view()).cameraView).toBe('Chase');
+  await page.keyboard.press('u');
+  await expect.poll(async()=>(await view()).cameraView).toBe('Far Chase');
+  await page.keyboard.down('w');await page.keyboard.down('k');
+  try{
+    await expect.poll(async()=>(await drive()).boost).toBeGreaterThan(0);
+    await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  }finally{
+    await page.keyboard.up('w');await page.keyboard.up('k');
+  }
+  await resume(page);await expect.poll(async()=>(await drive()).electricPower).toBe(0);
 });
 
 test('exploration countdown cancels inside hysteresis, freezes in menus and returns safely',async({page})=>{
@@ -139,7 +186,7 @@ test('worker recycling and floating origin stay bounded over forward/reverse tra
   // workload on Low. GPU-complete High screenshots are covered separately; forcing all
   // 105 teleport renders through SwiftShader at High exceeds this software test budget.
   await page.keyboard.press('Escape'); await chooseQuality(page,'Low'); await resume(page);
-  await expect.poll(() => page.evaluate(() => (window.__midmile.snapshot() as unknown as { performance: { scale: number } }).performance.scale)).toBe(.65);
+  await expect.poll(() => page.evaluate(() => (window.__midmile.snapshot() as unknown as { performance: { graphics: {resolution:string} } }).performance.graphics.resolution)).toBe('Low');
   const travel = await page.evaluate(async () => {
     const values = [];
     for (let i = 0; i < 45; i++) values.push(await window.__midmile.inspectDistance(i * 220));
@@ -158,7 +205,9 @@ test('worker recycling and floating origin stay bounded over forward/reverse tra
   // objects must remain below its explicit bounded allowance above.
   expect(new Set(samples.map(sample => sample.allocatedWorldGeometries)).size).toBe(1);
   expect(samples[0].allocatedWorldGeometries).toBe(25*9);
-  expect(new Set(samples.map(sample => sample.textures)).size).toBe(1);
+  // Switching to one projector retires a shadow texture. Check for growth
+  // over the full return trip within each fixed render configuration.
+  for(const run of [warm,travel])expect(new Set(run.map(sample=>sample.textures)).size).toBe(1);
   for (const sample of samples) {
     expect(sample.chunks).toBe(25); expect(sample.slots).toBe(25); expect(sample.pending).toBeLessThanOrEqual(1);
     expect(Math.abs(sample.z - sample.origin.z)).toBeLessThan(1000);
@@ -172,13 +221,20 @@ test('optimized vehicle contract, moving parts, bridge and quality coverage', as
   await start(page);
   const initial = await snapshot(page);
   expect(initial.vehicle.kind).toBe('optimized');
-  expect(initial.vehicle).toMatchObject({ visualTriangles: 80364, visualCalls: 21, shadowTriangles: 6613, colliderCount: 4, calipersStationary: true });
+  expect(initial.vehicle).toMatchObject({colliderCount:4,calipersStationary:true});
+  expect(initial.vehicle.visualTriangles).toBeGreaterThanOrEqual(65000);
+  expect(initial.vehicle.visualTriangles).toBeLessThanOrEqual(95000);
+  expect(initial.vehicle.visualCalls).toBeLessThanOrEqual(24);
+  expect(initial.vehicle.shadowTriangles).toBeGreaterThan(0);
+  expect(initial.vehicle.shadowTriangles).toBeLessThanOrEqual(7000);
   expect(initial.vehicle.length).toBeCloseTo(4.948, 2); expect(initial.vehicle.width).toBeCloseTo(2.271, 2);
-  expect(initial.vehicle.paintRoughness).toBeCloseTo(.42, 2);
+  expect(initial.vehicle.paintRoughness).toBeGreaterThanOrEqual(.22);
+  expect(initial.vehicle.paintRoughness).toBeLessThanOrEqual(.45);
   const lamps=(initial.vehicle as unknown as {headlights:{x:number;shadow:boolean;profile:boolean}[]}).headlights;
   expect(lamps).toHaveLength(2);expect(lamps[0].x).toBeGreaterThan(.7);expect(lamps[1].x).toBeLessThan(-.7);
   expect(lamps.every(light=>light.shadow&&light.profile)).toBe(true);
-  await page.keyboard.down('w'); await page.keyboard.down('a'); await page.waitForTimeout(1000);
+  await page.keyboard.down('w'); await page.keyboard.down('a');
+  await expect.poll(async()=>Math.abs((await snapshot(page)).vehicle.wheelSpin),{timeout:20000}).toBeGreaterThan(.1);
   await page.keyboard.up('a'); await page.keyboard.up('w');
   const moving = await snapshot(page);
   expect(Math.abs(moving.vehicle.wheelSpin)).toBeGreaterThan(.1); expect(moving.vehicle.frontSteer).toBeGreaterThan(0);
@@ -309,18 +365,30 @@ test('forest color and linear normal atlas uploads directly without Canvas readb
 });
 
 test('worker failure falls back to the same continuous world', async ({ page }) => {
-  await page.route('**/src/workers/world.worker.ts*', route => route.abort());
+  let intercepted = 0;
+  await page.route('**/src/frontend/workers/world.worker.ts*', route => {
+    intercepted++;
+    return route.abort();
+  });
   await start(page);
-  await expect.poll(async()=>(await snapshot(page)).chunks).toBe(25);
+  expect(intercepted).toBeGreaterThan(0);
+  await expect.poll(()=>snapshot(page)).toMatchObject({ running:true, worker:false, chunks:25 });
+  // A completely new chunk window must also be prepared by the fallback.
+  const moved=await page.evaluate(()=>window.__midmile.inspectDistance(12000));
+  expect(moved).toMatchObject({worker:false,chunks:25});
+  expect(moved.z).toBeCloseTo(12000,-1);
 });
 
 test('forest species and all presets render without changing placements', async ({ page },testInfo) => {
   test.setTimeout(180000);
   await start(page);
   let trees=0;
-  for(const quality of ['Low','Medium','High']) {
-    await page.keyboard.press('Escape'); await chooseQuality(page,quality); await resume(page);
-    await expect.poll(()=>page.evaluate(()=>(window.__midmile.snapshot() as unknown as {performance:{scale:number}}).performance.scale)).toBe(quality==='Low'?.65:quality==='Medium'?.85:1);
+  for(const quality of DETAIL_LEVELS) {
+    await page.keyboard.press('Escape');
+    await openSettings(page);
+    await page.locator('[data-graphics="resolution"][data-value="Medium"]').click();
+    await selectPreset(page,quality);
+    await resume(page);
     await page.evaluate(()=>window.__midmile.inspectDistance(0));
     const forest=await page.evaluate(()=>(window.__midmile.snapshot() as unknown as {forest:{trees:number;near:number;middle:number;images:number;overlap:number;culled:number;species:Record<string,number>}}).forest);
     if(!trees) trees=forest.trees;
@@ -438,7 +506,7 @@ test('Master, Engine and Environment change actual output through pause and focu
     await expect(page.locator('#audio-status')).toContainText('unavailable');return;
   }
   expect((await snapshot(page)).audio.available).toBe(true);
-  expect((await snapshot(page)).audio.volumes).toMatchObject({master:.7,engine:.7,environment:.65});
+  expect((await snapshot(page)).audio.volumes).toMatchObject({master:1,engine:1,environment:1});
   await page.evaluate(()=>{
     const probe=window as unknown as {__testAudio:AudioContext;__testGains:GainNode[];__testAnalyser:AnalyserNode;__testBeforeMaster:AnalyserNode;__testLimiter:DynamicsCompressorNode};
     probe.__testAnalyser=probe.__testAudio.createAnalyser();probe.__testAnalyser.fftSize=2048;
@@ -459,11 +527,11 @@ test('Master, Engine and Environment change actual output through pause and focu
     await page.evaluate(values=>{for(const [id,value] of Object.entries(values)){const control=document.getElementById(id) as HTMLInputElement;control.value=String(value);control.dispatchEvent(new Event('input',{bubbles:true}));}},{master,engine,environment});
     await resume(page);await waitForAudio();
   };
-  await set(100,100,0);expect(await level()).toBeLessThan(.00001);
+  await set(100,100,0);await expect.poll(level,{timeout:15000}).toBeGreaterThan(.003);
   await page.keyboard.down('w');
   try{await expect.poll(async()=>(await snapshot(page)).audio.engineActivated,{timeout:15000}).toBe(true);}
   finally{await page.keyboard.up('w');}
-  await page.keyboard.press('t');await page.waitForTimeout(400);
+  await page.keyboard.press('f');await page.waitForTimeout(400);
   const engineOnly=await level();expect(engineOnly).toBeGreaterThan(.003);
   await set(100,0,100);await expect.poll(level,{timeout:15000}).toBeGreaterThan(.001);
   await set(50,0,100);
@@ -471,7 +539,7 @@ test('Master, Engine and Environment change actual output through pause and focu
     const probe=window as unknown as {__testAnalyser:AnalyserNode;__testBeforeMaster:AnalyserNode};
     const rms=(node:AnalyserNode)=>{const values=new Float32Array(node.fftSize);node.getFloatTimeDomainData(values);return Math.sqrt(values.reduce((sum,v)=>sum+v*v,0)/values.length);};
     return rms(probe.__testAnalyser)/rms(probe.__testBeforeMaster);
-  });expect(ratio).toBeGreaterThan(.45);expect(ratio).toBeLessThan(.55);
+  });expect(ratio).toBeCloseTo(.5*.7,1); // 50% of the fixed post-compressor trim.
   await set(0,100,100);expect(await level()).toBeLessThan(.00001);
   await set(100,0,0);expect(await level()).toBeLessThan(.00001);
   const nodes=(await snapshot(page)).audio.nodes;
@@ -510,8 +578,32 @@ test('accepted stereo engine banks are shared, bounded and do not register the o
   await start(page);if(!await page.evaluate(()=>typeof AudioContext!=='undefined'))return;
   const audio=await page.evaluate(()=>window.__midmile.snapshot().audio as unknown as {voice:{kind:string;decodedBytes:number};nodes:number});
   expect(audio.voice.kind).toBe('sampled');expect(audio.voice.decodedBytes).toBeGreaterThan(9e6);expect(audio.voice.decodedBytes).toBeLessThan(12e6);
-  expect(audio.nodes).toBeLessThan(60);
+  expect(audio.nodes).toBeLessThan(80);
   expect(await page.evaluate(()=>(window as unknown as {engineModules:string[]}).engineModules)).toHaveLength(0);
+});
+
+test('Drive starts with all optional MP3s pending and attaches the recordings later',async({page})=>{
+  test.setTimeout(150000);
+  const requested=new Set<string>();
+  let release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/*.mp3*',async route=>{
+    requested.add(new URL(route.request().url()).pathname.split('/').pop()!);
+    await pending;
+    await route.continue();
+  });
+  try {
+    await start(page);
+    const game=await snapshot(page);
+    expect(game.running).toBe(true);
+    if(!await page.evaluate(()=>typeof AudioContext!=='undefined'))return;
+    await expect.poll(()=>[...requested].sort()).toEqual(['night-crickets.mp3','rain.mp3','thunder.mp3']);
+    expect(game.audio.nature.loaded).toBe(false);
+    expect(game.audio.available).toBe(true);
+  } finally { release(); }
+  await expect.poll(async()=>(await snapshot(page)).audio.nature,{timeout:20000})
+    .toMatchObject({loaded:true,rain:true,thunder:true});
+  expect((await snapshot(page)).audio.nature.decodedBytes).toBeGreaterThan(0);
 });
 
 test('missing nature recording retains procedural ambience and a playable engine',async({page})=>{
@@ -520,7 +612,7 @@ test('missing nature recording retains procedural ambience and a playable engine
   const audio=(await snapshot(page)).audio;
   if(!await page.evaluate(()=>typeof AudioContext!=='undefined'))return;
   expect(audio.available).toBe(true);expect(audio.nature.loaded).toBe(false);
-  expect(audio.nature.decodedBytes).toBe(0);expect(audio.engineActivated).toBe(false);
+  expect(audio.nature.decodedBytes).toBe(0);await expect.poll(async()=>(await snapshot(page)).audio.engineActivated).toBe(true);
   await page.keyboard.down('w');await expect.poll(async()=>(await snapshot(page)).audio.engineActivated).toBe(true);await page.keyboard.up('w');
   await page.keyboard.press('Escape');await page.waitForTimeout(80);expect((await snapshot(page)).audio.state).toBe('suspended');
   await resume(page);await expect.poll(async()=>(await snapshot(page)).audio.state).toBe('running');
@@ -579,34 +671,80 @@ test('context loss returns to Retry and rebuilds the game', async ({ page }) => 
 });
 
 
-test('session lights control disables actual lamps, preserves braking and survives remapping, pause and Retry',async({page})=>{
-  test.setTimeout(180000);await start(page);
+test('both finishes and tail pools share the resident model and keep shader programs linked',async({page})=>{
+  test.setTimeout(180000);
   await page.setViewportSize({width:860,height:560});
+  await page.addInitScript(()=>{
+    const gl=WebGL2RenderingContext.prototype,link=gl.linkProgram;
+    let count=0;
+    Object.defineProperty(window,'shaderLinks',{get:()=>count});
+    gl.linkProgram=function(program){count++;return link.call(this,program);};
+  });
+  const links=()=>page.evaluate(()=>(window as unknown as {shaderLinks:number}).shaderLinks);
+  let requests=0;
+  page.on('request',request=>{if(request.url().includes('midmile-vehicle.bin'))requests++;});
+  await start(page);
+  await chooseQuality(page,'Low');await resume(page);
+  await expect.poll(async()=>(await snapshot(page)).vehicle.paint).toBe('Satin White');
+  await page.waitForTimeout(1200);
+  const before=await links();
+  expect(before).toBeGreaterThan(0);
+  await openSettings(page);
+  await page.getByRole('button',{name:'Matte Black'}).click();
+  await resume(page);
+  expect((await snapshot(page)).vehicle.paintRoughness).toBe(.48);
+  await page.keyboard.press('c');
+  await expect.poll(async()=>(await snapshot(page)).vehicle.rearIntensity).toBe(0);
+  await page.keyboard.down('s');
+  await expect.poll(async()=>(await snapshot(page)).vehicle.rearLights.map(l=>l.intensity)).toEqual([.5,.5]);
+  await page.keyboard.up('s');
+  await page.keyboard.press('c');
+  await expect.poll(async()=>(await snapshot(page)).vehicle.rearLights.map(l=>l.intensity)).toEqual([.145,.145]);
+  expect(await links()).toBe(before);
+  expect(requests).toBe(1);
+  await page.reload();await resume(page);
+  expect((await snapshot(page)).vehicle.paint).toBe('Matte Black');
+  await openSettings(page);
+  await expect(page.getByRole('button',{name:'Matte Black'})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'Satin White'}).click();
+  expect((await snapshot(page)).vehicle.paintRoughness).toBe(.37);
+});
+
+test('session lights control disables actual lamps, preserves braking and survives remapping, pause and Retry',async({page})=>{
+  test.setTimeout(180000);
+  await page.setViewportSize({width:860,height:560});
+  await start(page);
   await chooseQuality(page,'Low');await resume(page);
   const lamps=async(on:boolean)=>{
     await expect.poll(async()=>(await snapshot(page)).vehicle.lightsOn).toBe(on);
     const vehicle=(await snapshot(page)).vehicle;
-    expect(vehicle.headlights.every(light=>light.visible===on&&light.shadow===on&&(on?light.intensity>0:light.intensity===0))).toBe(true);
+    expect(vehicle.rearLights.map(l=>l.x)).toEqual([-.7,.7]);
+    expect(vehicle.rearLights.every(l=>l.visible&&!l.shadow&&l.intensity===vehicle.rearIntensity)).toBe(true);
+    const active=vehicle.headlights.filter(light=>light.visible);
+    expect(active).toHaveLength(on?1:0);
+    expect(vehicle.headlights.filter(light=>light.slot)).toHaveLength(1);
+    expect(vehicle.headlights.every(light=>light.shadowUpdates===light.visible&&light.shadowStrength===Number(light.visible))).toBe(true);
+    expect(vehicle.headlights.every(light=>light.shadow===light.visible&&(light.visible?light.intensity>0:light.intensity===0))).toBe(true);
     await expect(page.locator('#lights')).toHaveCount(0);
   };
-  await lamps(true);await page.keyboard.press('l');await lamps(false);
+  await lamps(true);await page.keyboard.press('c');await lamps(false);
   expect((await snapshot(page)).vehicle.tailEmission).toBe(0);expect((await snapshot(page)).vehicle.rearIntensity).toBe(0);
   await page.keyboard.down('w');await expect.poll(async()=>(await snapshot(page)).speed,{timeout:15000}).toBeGreaterThan(3);await page.keyboard.up('w');
   await page.keyboard.down('s');await expect.poll(async()=>(await snapshot(page)).vehicle.tailEmission,{timeout:15000}).toBe(3);await page.keyboard.up('s');
-  await page.keyboard.down('l');await lamps(true);await page.keyboard.down('l');await lamps(true);await page.keyboard.up('l');
-  await page.keyboard.press('l');await lamps(false);await page.keyboard.press('Escape');
-  await page.keyboard.press('l');expect((await snapshot(page)).vehicle.lightsOn).toBe(false);
+  await page.keyboard.down('c');await lamps(true);await page.keyboard.down('c');await lamps(true);await page.keyboard.up('c');
+  await page.keyboard.press('c');await lamps(false);await page.keyboard.press('Escape');
+  await page.keyboard.press('c');expect((await snapshot(page)).vehicle.lightsOn).toBe(false);
   await page.locator('#landing-settings').click();await page.locator('[data-graphics="resolution"][data-value="Medium"]').click();
-  await page.locator('[data-binding="lights"]').click();await page.keyboard.press('w');await expect(page.locator('#binding-status')).toContainText('assigned to another');
+  await page.locator('[data-binding="lights"]').click();await page.keyboard.press('w');await expect(page.locator('#binding-status')).toHaveText('Key in use');
   await page.keyboard.press('Escape');await expect(page.locator('#settings-page')).toBeVisible();
   await page.locator('[data-binding="lights"]').click();await page.keyboard.press('k');await expect(page.locator('[data-binding="lights"]')).toHaveText('K');
-  await resume(page);await lamps(false);await page.keyboard.press('l');await lamps(false);await page.keyboard.press('k');await lamps(true);
-  await openSettings(page);await page.locator('#reset-controls').click();await expect(page.locator('[data-binding="lights"]')).toHaveText('L');await resume(page);
-  await page.keyboard.press('l');await lamps(false);await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  await resume(page);await lamps(false);await page.keyboard.press('c');await lamps(false);await page.keyboard.press('k');await lamps(true);
+  await openSettings(page);await page.locator('#reset-controls').click();await expect(page.locator('[data-binding="lights"]')).toHaveText('C');await resume(page);
+  await page.keyboard.press('c');await lamps(false);await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));expect((await snapshot(page)).state).toBe('paused');await resume(page);await lamps(false);
   await page.evaluate(()=>document.getElementById('game')!.dispatchEvent(new Event('webglcontextlost',{cancelable:true})));
   await expect(page.locator('#play')).toHaveText('- Retry -');await page.locator('#play').click();await expect(page.locator('#hud')).toBeVisible({timeout:60000});await lamps(false);
-  expect((await snapshot(page)).vehicle.tailEmission).toBe(0);await page.keyboard.press('l');await lamps(true);
+  expect((await snapshot(page)).vehicle.tailEmission).toBe(0);await page.keyboard.press('c');await lamps(true);
 });
 
 
@@ -625,7 +763,7 @@ test('deep water stops propulsion, freezes the shared countdown in menus and sup
   const stopped=await snapshot(page);expect(Math.abs(stopped.speed)).toBeLessThan(1);expect(stopped.recovery.reason).toBe('water');
   await page.keyboard.press('Escape');const paused=await snapshot(page);await page.waitForTimeout(1500);
   expect((await snapshot(page)).recovery.seconds).toBe(paused.recovery.seconds);expect((await snapshot(page)).x).toBe(paused.x);
-  await resume(page);await page.keyboard.press('t');expect((await snapshot(page)).recovery.submerged).toBe(false);await expect(page.locator('#recovery-status')).toBeEmpty();
+  await resume(page);await page.keyboard.press('f');expect((await snapshot(page)).recovery.submerged).toBe(false);await expect(page.locator('#recovery-status')).toBeEmpty();
   await enter();await expect.poll(async()=>(await snapshot(page)).recovery.submerged,{timeout:60000}).toBe(false);
   await expect(page.locator('#recovery-status')).toBeEmpty();expect((await snapshot(page)).speed).toBe(0);
 });

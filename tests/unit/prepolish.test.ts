@@ -24,7 +24,7 @@ it('round-trips validated preferences independently of distance/world state',()=
  const values=new Map<string,string>(),storage={getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>{values.set(k,v);}};
  const prefs=defaultPreferences(),bindings=new ControlBindings();bindings.assign('accelerate','KeyX');prefs.bindings=bindings.snapshot();prefs.graphics={resolution:'High',shadows:'High',trees:'High',grass:'High',terrain:'High',distant:'High'};prefs.volumes={master:.38,engine:0,environment:1};prefs.handling={balance:.4,grip:-.2};prefs.lights=false;prefs.fullscreen=true;prefs.speedUnit='mph';
  const store=new PreferenceStore(storage);store.save(prefs);expect(new PreferenceStore(storage).load()).toEqual(prefs);expect([...values.keys()]).toEqual([PREFERENCES_KEY]);
- const parsed=JSON.parse(values.get(PREFERENCES_KEY)!);expect(Object.keys(parsed).sort()).toEqual(['version','speedUnit','climate','transmission','graphics','volumes','handling','bindings','lights','fullscreen'].sort());
+ const parsed=JSON.parse(values.get(PREFERENCES_KEY)!);expect(Object.keys(parsed).sort()).toEqual(['version','paint','speedUnit','climate','transmission','graphics','volumes','handling','bindings','lights','fullscreen'].sort());
  prefs.bindings.accelerate[0]='KeyY';expect(store.load().bindings.accelerate[0]).toBe('KeyX');
 });
 it('rejects malformed/versioned/oversized preferences and tolerates denied storage',()=>{

@@ -11,11 +11,11 @@ import {Drivetrain} from '../../src/frontend/vehicle/drivetrain';
 import {engineLoadLevel} from '../../src/frontend/audio/overrun';
 import {EngineSynth} from '../../src/frontend/audio/engine-synth';
 const idle={throttle:false,brake:false,steer:0};
-it('migrates every legacy preset without losing unrelated preferences, then writes version 3',()=>{
+it('migrates every legacy preset without losing unrelated preferences, then writes version 4',()=>{
  for(const quality of RESOLUTIONS){let raw=JSON.stringify({version:1,quality,volumes:{master:.24},handling:{balance:.6,grip:-.4},lights:false});
  const store=new PreferenceStore({getItem:()=>raw,setItem:(key,value)=>{expect(key).toBe(PREFERENCES_KEY);raw=value;}}),value=store.load();
  expect(value.graphics).toEqual(legacyGraphics(quality));expect(value.volumes.master).toBe(.24);expect(value.handling).toEqual({balance:.6,grip:-.4});expect(value.lights).toBe(false);
- store.save(value);expect(JSON.parse(raw).version).toBe(3);expect(JSON.parse(raw)).not.toHaveProperty('quality');expect(store.load()).toEqual(value);
+ store.save(value);expect(JSON.parse(raw).version).toBe(4);expect(JSON.parse(raw)).not.toHaveProperty('quality');expect(store.load()).toEqual(value);
  }
  expect(validateGraphics({resolution:'150%',shadows:null,trees:'Invalid',grass:'Low',terrain:'High',distant:'Medium'})).toEqual({...DEFAULT_GRAPHICS,grass:'Low',terrain:'High'});
 });
